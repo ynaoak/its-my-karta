@@ -21,7 +21,7 @@ try {
   const xml = await sitemap.text();
   assert.deepEqual(
     [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((x) => x[1]),
-    [site + '/'],
+    [site + '/', site + '/set/'],
   );
   for (const query of ['?room=' + 'a'.repeat(64), '?utm_source=test&room=' + 'a'.repeat(64)]) {
     const r = await mf.dispatchFetch(site + '/' + query);
@@ -44,6 +44,18 @@ try {
   const api = await mf.dispatchFetch(site + '/api/config');
   assert.match(api.headers.get('X-Robots-Tag'), /noindex/);
   assert.equal((await mf.dispatchFetch(site + '/does-not-exist')).status, 404);
+  const setPage = await mf.dispatchFetch(site + '/set/');
+  assert.equal(setPage.status, 200);
+  assert.ok(!setPage.headers.get('X-Robots-Tag')?.includes('noindex'));
+  const setHtml = await setPage.text();
+  assert.match(setHtml, /<title>[^<]*物理かるたセット[^<]*<\/title>/);
+  assert.match(setHtml, /rel="canonical" href="https:\/\/yondetotte\.oshi-katsu\.com\/set\/"/);
+  assert.match(setHtml, /name="robots" content="index, follow/);
+  assert.ok(!/"@type": "(Product|Offer|AggregateRating)"/.test(setHtml));
+  const setPreview = await mf.dispatchFetch('https://preview.example.workers.dev/set/');
+  assert.equal(setPreview.status, 200);
+  assert.match(setPreview.headers.get('X-Robots-Tag'), /noindex/);
+  assert.match(await setPreview.text(), /name="robots" content="noindex, nofollow"/);
   browser = await chromium.launch({
     executablePath:
       process.env.CHROMIUM_PATH ||
@@ -87,10 +99,23 @@ try {
     metadata.structured['@graph'].map((x) => x['@type']),
     ['WebSite', 'WebApplication'],
   );
-  assert.equal(await page.locator('#faq details').count(), 5);
+  assert.equal(await page.locator('#faq details').count(), 6);
   await page.locator('#faq summary').first().click();
   assert.equal(await page.locator('#faq details').first().getAttribute('open'), '');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.goto(origin + '/set/');
+  const setMeta = await page.evaluate(() => ({
+    h1: document.querySelectorAll('h1').length,
+    types: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent)[
+      '@graph'
+    ].map((x) => x['@type']),
+    faq: document.querySelectorAll('#faq details').length,
+    overflow: document.documentElement.scrollWidth > innerWidth,
+  }));
+  assert.equal(setMeta.h1, 1);
+  assert.deepEqual(setMeta.types, ['WebPage', 'BreadcrumbList']);
+  assert.equal(setMeta.faq, 5);
+  assert.ok(!setMeta.overflow);
   const nojs = await browser.newContext({ javaScriptEnabled: false });
   const staticPage = await nojs.newPage();
   await staticPage.route('**/*', (r) =>
@@ -106,7 +131,7 @@ try {
   assert.equal(icon.readUInt32BE(16), 180);
   assert.equal(icon.readUInt32BE(20), 180);
   console.log(
-    'PASS SEO: sitemap XML, robots, canonical, metadata, structured data, no-JS content, mobile FAQ, OGP sizes, invite/preview noindex, preserved invite redirect, API exclusion and 404',
+    'PASS SEO: sitemap XML, robots, /set/ page, canonical, metadata, structured data, no-JS content, mobile FAQ, OGP sizes, invite/preview noindex, preserved invite redirect, API exclusion and 404',
   );
 } finally {
   await browser?.close();

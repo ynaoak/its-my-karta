@@ -70,7 +70,7 @@ export async function setup({ engine = false } = {}) {
         ASSETS: async (req) => {
           try {
             const path = new URL(req.url).pathname;
-            const file = path === '/' ? 'index.html' : path.slice(1);
+            const file = path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1);
             if (file.includes('..')) return new Response('bad', { status: 400 });
             const b = await readFile('public/' + file);
             const ext = file.split('.').pop();
@@ -100,14 +100,16 @@ export async function setup({ engine = false } = {}) {
   );
   await mf.ready;
   const db = await mf.getD1Database('DB');
-  const sql = await readFile('migrations/0001_decks.sql', 'utf8');
-  await db.batch(
-    sql
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => db.prepare(s)),
-  );
+  for (const migration of ['0001_decks.sql', '0002_set_requests.sql']) {
+    const sql = await readFile('migrations/' + migration, 'utf8');
+    await db.batch(
+      sql
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => db.prepare(s)),
+    );
+  }
   const tokens = {};
   for (const id of ['user_host', 'user_other'])
     tokens[id] = await new SignJWT({ sid: 'sess_test', azp: 'https://karta.test', sts: 'active' })

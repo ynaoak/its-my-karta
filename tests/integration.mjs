@@ -205,6 +205,45 @@ try {
   );
   assert.equal((await json('/api/tts/config', { user: null })).ready, false);
   ok();
+  const reg = (data, headers = {}) =>
+    api('/api/set-requests', { method: 'POST', user: null, data, headers });
+  const valid = {
+    email: ' Foo@Example.com ',
+    plan: 'set',
+    sets: '2-5',
+    useCase: 'family',
+    message: ' よろしく ',
+    consent: true,
+  };
+  const count = async (where = '') =>
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_requests ' + where).first()).n;
+  let sr = await reg(valid);
+  assert.equal(sr.status, 201);
+  assert.deepEqual(await sr.json(), { ok: true });
+  let row = await db.prepare('SELECT * FROM set_requests').first();
+  assert.equal(row.email, 'foo@example.com');
+  assert.equal(row.message, 'よろしく');
+  sr = await reg({ ...valid, email: 'foo@example.com', plan: 'speaker', sets: '6+', message: '' });
+  assert.equal(sr.status, 201);
+  assert.deepEqual(await sr.json(), { ok: true });
+  assert.equal(await count(), 1);
+  row = await db.prepare('SELECT * FROM set_requests').first();
+  assert.equal(row.plan, 'speaker');
+  assert.equal(row.sets, '6+');
+  assert.equal(row.message, null);
+  assert.equal((await reg({ ...valid, email: 'not-an-email' })).status, 400);
+  assert.equal((await reg({ ...valid, plan: 'x' })).status, 400);
+  assert.equal((await reg({ ...valid, message: 'あ'.repeat(501) })).status, 400);
+  assert.equal((await reg({ ...valid, consent: undefined })).status, 400);
+  assert.equal((await reg({ ...valid, consent: 'true' })).status, 400);
+  sr = await reg({ ...valid, email: 'bot@example.com', website: 'http://spam.example' });
+  assert.equal(sr.status, 201);
+  assert.equal(await count("WHERE email = 'bot@example.com'"), 0);
+  sr = await reg({ ...valid, email: 'evil@example.com' }, { Origin: 'https://evil.example' });
+  assert.equal(sr.status, 403);
+  assert.equal(await count("WHERE email = 'evil@example.com'"), 0);
+  assert.equal((await api('/api/set-requests', { user: null })).status, 405);
+  ok();
   console.log(
     `PASS ${checks} integration groups: real D1, R2, Clerk JWT verification, concurrent capture, all/time/target/host/expiry deletion`,
   );

@@ -4,6 +4,7 @@ import { decks } from './decks';
 import { body, cards, checkMedia, rules, json, assert, HttpError, type Env } from './types';
 import { upload, serve } from './media';
 import { voicevox } from './voicevox';
+import { setRequests } from './setRequests';
 export { KarutaRoom } from './room';
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -26,6 +27,7 @@ export default {
       }
       if (p === '/api/decks' || /^\/api\/decks\/[^/]+$/.test(p))
         return await decks(req, env, (await user(req, env))!, p);
+      if (p === '/api/set-requests') return await setRequests(req, env);
       if (p.startsWith('/api/voicevox/')) return await voicevox(req, env);
       if (p === '/api/tts/config' && req.method === 'GET') {
         const approval = await env.MEDIA.get('tts/approval.json');
