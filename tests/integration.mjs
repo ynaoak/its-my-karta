@@ -126,7 +126,8 @@ try {
     return m;
   }
   // After the end only a results snapshot is left (names + scores), deleted by an alarm.
-  async function gone(id) {
+  // Only a player of that game (valid resume token) gets it; the invite URL alone does not.
+  async function gone(id, member) {
     const left = await inspect(id);
     assert.deepEqual(left.entries, ['final']);
     assert.ok(left.alarm > Date.now() + 9 * 60_000 && left.alarm <= Date.now() + 10 * 60_000);
@@ -136,8 +137,31 @@ try {
       data: { name: '後から' },
     });
     assert.equal(late.status, 410);
-    const { final } = await late.json();
+    assert.deepEqual(await late.json(), {
+      error: 'この対戦は終了または期限切れです',
+      phase: 'ended',
+    });
+    const status = await api(`/api/rooms/${id}/status`, { user: null });
+    assert.equal(status.status, 410);
+    assert.equal((await status.json()).final, undefined);
+    if (!member) {
+      ok();
+      return;
+    }
+    const resumeEnded = (resume) =>
+      api(`/api/rooms/${id}/resume`, {
+        method: 'POST',
+        user: null,
+        data: { playerId: member.id, resume },
+      });
+    const wrong = await resumeEnded('f'.repeat(64));
+    assert.equal(wrong.status, 410);
+    assert.equal((await wrong.json()).final, undefined);
+    const mine = await resumeEnded(member.resume);
+    assert.equal(mine.status, 410);
+    const { final } = await mine.json();
     assert.equal(final.phase, 'ended');
+    assert.equal(final.tokens, undefined);
     for (const p of final.players)
       assert.deepEqual(Object.keys(p).sort(), ['host', 'id', 'name', 'score']);
     assert.ok((await json('/api/decks/' + d.id)).cards.length);
@@ -192,16 +216,15 @@ try {
     final.players.reduce((s, p) => s + p.score, 0),
     2,
   );
-  const firstFinal = await gone(r.id);
+  const firstFinal = await gone(r.id, guest);
   assert.equal(firstFinal.reason, 'all');
+  assert.equal(firstFinal.cancelled, false);
+  assert.equal(final.cancelled, false);
   assert.equal(
     firstFinal.players.reduce((n, p) => n + p.score, 0),
     2,
   );
   assert.equal(firstFinal.taken.length, 2);
-  const finalStatus = await api(`/api/rooms/${r.id}/status`, { user: null });
-  assert.equal(finalStatus.status, 410);
-  assert.deepEqual((await finalStatus.json()).final, firstFinal);
   await purged(r.id);
   const t = await room('target');
   const h = await join(t.id, 'user_host', '先取');
@@ -215,7 +238,7 @@ try {
     }),
   );
   await h.wait((e) => e.phase === 'ended' && e.reason === 'target');
-  await gone(t.id);
+  assert.equal((await gone(t.id, h)).reason, 'target');
   const timed = await room('time'),
     ht = await join(timed.id, 'user_host', '時間');
   ht.ws.send(JSON.stringify({ type: 'start' }));
@@ -230,8 +253,10 @@ try {
   const end = await room(),
     he = await join(end.id, 'user_host', '終了');
   he.ws.send(JSON.stringify({ type: 'end' }));
-  await he.wait((e) => e.phase === 'ended' && e.reason === 'host');
-  await gone(end.id);
+  // Ended by the host before any card was read: reason 'cancelled' (no ranking).
+  await he.wait((e) => e.phase === 'ended' && e.reason === 'cancelled' && e.cancelled === true);
+  const cancelledFinal = await gone(end.id, he);
+  assert.deepEqual([cancelledFinal.reason, cancelledFinal.cancelled], ['cancelled', true]);
   // Resume after a drop mid-game, and お手つき lockout for the current card.
   const rr = await room();
   const rh = await join(rr.id, 'user_host', '再接続'),
@@ -343,6 +368,25 @@ try {
     lateBody.final.players.find((p) => p.id === rh.id),
     { id: rh.id, name: '再接続', score: 1, host: true },
   );
+  // Rules: fields of other modes (stale hidden inputs) are ignored and stored as defaults.
+  const lax = await json('/api/rooms', {
+    method: 'POST',
+    data: {
+      cards,
+      rules: { mode: 'all', memorizeSeconds: 0, durationSeconds: 0, target: 99 },
+      ttl: 60,
+    },
+  });
+  const laxHost = await join(lax.id, 'user_host', '既定');
+  assert.deepEqual(laxHost.events.find((e) => e.type === 'state').rules, {
+    mode: 'all',
+    memorizeSeconds: 0,
+    durationSeconds: 300,
+    target: 3,
+  });
+  laxHost.ws.send(JSON.stringify({ type: 'end' }));
+  await laxHost.wait((e) => e.phase === 'ended');
+  ok();
   // Stalls: a disconnect that leaves only locked players, and the per-card timeout, both skip
   // the card (lastSkip) and the skipped card is not read again next.
   const four = [
@@ -387,6 +431,48 @@ try {
   sh.ws.send(JSON.stringify({ type: 'end' }));
   await s1.wait((e) => e.phase === 'ended');
   await gone(sk.id);
+  // A client that vanished without a close (no frames, no pings for IDLE_MS) is found by the
+  // periodic alarm: marked 切断, its socket closed, and the all-locked card moves on.
+  const idle = await json('/api/rooms', {
+    method: 'POST',
+    data: {
+      cards: four,
+      rules: { mode: 'all', memorizeSeconds: 0, durationSeconds: 10, target: 1 },
+      ttl: 120,
+    },
+  });
+  const ih = await join(idle.id, 'user_host', '主催'),
+    iq = await join(idle.id, null, 'きえる');
+  ih.ws.send(JSON.stringify({ type: 'start' }));
+  const ip = await ih.wait((e) => e.phase === 'play' && e.prompt);
+  // While a game runs and someone is connected, an alarm comes at least every SWEEP_MS.
+  const sweepAlarm = (await inspect(idle.id)).alarm;
+  assert.ok(sweepAlarm <= Date.now() + 15_000, 'sweep alarm within 15 s');
+  ih.ws.send(
+    JSON.stringify({
+      type: 'tap',
+      card: four.find((c) => c.text !== ip.prompt.text).kana,
+      round: ip.round,
+    }),
+  );
+  await ih.wait((e) => e.type === 'miss');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(!ih.events.some((e) => e.lastSkip), 'the silent guest still counts as connected');
+  await ns.get(ns.idFromString(idle.id)).fetch(`https://room/__idle?player=${iq.id}`);
+  const swept = await ih.wait((e) => e.type === 'state' && e.lastSkip?.round === ip.round);
+  assert.equal(swept.lastSkip.reason, 'allLocked');
+  assert.equal(swept.players.find((p) => p.id === iq.id).connected, false);
+  assert.equal(swept.players.find((p) => p.id === ih.id).connected, true);
+  // The silent guest can still come back with its token.
+  const iback = await json(`/api/rooms/${idle.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: iq.id, resume: iq.resume },
+  });
+  assert.ok(iback.ticket);
+  ih.ws.send(JSON.stringify({ type: 'end' }));
+  await ih.wait((e) => e.phase === 'ended');
+  await gone(idle.id, ih);
   // A guest whose socket is down when the host starts keeps the seat and can resume.
   const seat = await room();
   assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'lobby' });

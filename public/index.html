@@ -473,7 +473,13 @@
             <button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button
             ><a id="leave-room" class="button-link quiet" href="/" hidden>トップへ戻る</a>
           </div>
-          <div id="players" class="players"></div>
+          <div
+            id="players"
+            class="players"
+            role="group"
+            aria-label="参加者と得点"
+            tabindex="0"
+          ></div>
           <div class="prompt yomi">
             <div id="yomi-flip" class="yomi-flip">
               <div class="yomi-face yomi-front" aria-live="polite">

@@ -33,6 +33,16 @@ export class KarutaRoom extends Base {
       await this.ctx.storage.setAlarm(Date.now() + 80);
       return Response.json({ ok: true });
     }
+    if (path === '/__idle') {
+      // Pretend a player's client went silent IDLE_MS (+1 s) ago, then let the alarm sweep.
+      const player = new URL(req.url).searchParams.get('player');
+      for (const ws of this.ctx.getWebSockets()) {
+        const a = ws.deserializeAttachment();
+        if (a?.playerId === player) ws.serializeAttachment({ ...a, seen: Date.now() - 41_000 });
+      }
+      await this.ctx.storage.setAlarm(Date.now() + 80);
+      return Response.json({ ok: true });
+    }
     if (path === '/__finalExpire') {
       const f = await this.ctx.storage.get('final');
       f.expiresAt = Date.now() + 80;

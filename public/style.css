@@ -2584,9 +2584,6 @@ body:not(.stream-mode) #game.ended .players {
 .in-game .yomi-front {
   padding-bottom: 30px;
 }
-.stream-mode .yomi-front {
-  padding-bottom: max(clamp(16px, 1.7vw, 34px), calc(clamp(12px, 0.9vw, 18px) + 16px));
-}
 .card-timeout {
   line-height: 1.2;
 }
@@ -2594,4 +2591,19 @@ body:not(.stream-mode) #game.ended .players {
   position: relative;
   padding: 0 4px;
   background: var(--paper);
+}
+.stream-mode .card-timeout {
+  font-size: clamp(16px, 1.3vw, 24px);
+}
+.stream-mode .yomi-front {
+  padding-bottom: max(clamp(16px, 1.7vw, 34px), calc(clamp(16px, 1.3vw, 24px) + 18px));
+}
+.players:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+.win-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }

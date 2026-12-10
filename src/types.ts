@@ -87,20 +87,25 @@ export function cards(value: unknown, min = 0): Card[] {
     };
   });
 }
+/** Stored for the fields a mode does not use (the setup form may send stale hidden values). */
+export const DEFAULT_RULES = { durationSeconds: 300, target: 3 } as const;
 export function rules(v: any): Rules {
   assert(v && ['all', 'time', 'target'].includes(v.mode), '勝利条件が不正です');
-  for (const [key, min, max, message] of [
+  // Only the fields the chosen mode uses are validated; the others are replaced by defaults.
+  const checks = [
     ['memorizeSeconds', 0, 1800, '覚える時間は0〜30分にしてください'],
-    ['durationSeconds', 10, 3600, '対戦時間は10秒〜60分にしてください'],
-    ['target', 1, 46, '目標の枚数は1〜46枚にしてください'],
-  ] as const) {
+    ['durationSeconds', 10, 3600, '対戦時間は10秒〜60分にしてください', 'time'],
+    ['target', 1, 46, '目標の枚数は1〜46枚にしてください', 'target'],
+  ] as const;
+  for (const [key, min, max, message, mode] of checks) {
+    if (mode && mode !== v.mode) continue;
     assert(Number.isInteger(v[key]) && v[key] >= min && v[key] <= max, message);
   }
   return {
     mode: v.mode,
     memorizeSeconds: v.memorizeSeconds,
-    durationSeconds: v.durationSeconds,
-    target: v.target,
+    durationSeconds: v.mode === 'time' ? v.durationSeconds : DEFAULT_RULES.durationSeconds,
+    target: v.mode === 'target' ? v.target : DEFAULT_RULES.target,
   };
 }
 export async function body(req: Request, max = 100_000, tooLarge?: string): Promise<any> {

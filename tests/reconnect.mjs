@@ -140,6 +140,18 @@ try {
     .waitFor({ timeout: 25000 });
   assert.ok(Date.now() - holed <= 24000, 'heartbeat timeout within ping + pong windows');
   await recovered(holed, 30000);
+  // 1d. Half-open again, and the player taps: no answer within 3 s → immediate ping → no answer
+  // within 3 s more → reconnecting, well before the next heartbeat.
+  await guest.locator('#board button:not(:disabled)[aria-disabled="false"]').first().waitFor();
+  sockets.forEach((ws) => (ws.hole = true));
+  const tappedAt = Date.now();
+  await guest.locator('#board button:not(:disabled)[aria-disabled="false"]').first().click();
+  await guest
+    .locator('#game-message')
+    .filter({ hasText: '接続が切れました。つなぎ直しています…' })
+    .waitFor({ timeout: 8000 });
+  assert.ok(Date.now() - tappedAt <= 8000, 'a tap without an answer is noticed within ~6 s');
+  await recovered(tappedAt, 20000);
   // 2. Host reload mid-play: confirmation, then the same player (score, host role) comes back.
   await host.reload();
   assert.ok(host.dialogs.includes('beforeunload'), 'mid-game reload asks for confirmation');
@@ -211,7 +223,7 @@ try {
   assert.equal(new URL(after.url()).searchParams.has('room'), false);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) recover, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
+    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
   );
 } finally {
   await browser?.close();

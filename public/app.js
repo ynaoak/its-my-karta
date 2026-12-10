@@ -669,8 +669,13 @@ async function createRoom() {
       rules: {
         mode: $('mode').value,
         memorizeSeconds: Math.round(Number($('memorize').value) * 60),
-        durationSeconds: Math.round(Number($('duration').value) * 60),
-        target: Number($('target').value),
+        // 使わない設定は、欄に残った値ではなく既定値を送る
+        durationSeconds:
+          $('mode').value === 'time' ? Math.round(Number($('duration').value) * 60) : 300,
+        target:
+          $('mode').value === 'target'
+            ? Number($('target').value)
+            : Math.min(3, Math.max(1, list.length)),
       },
       ttl: Number($('ttl').value),
     },
@@ -807,13 +812,27 @@ function dropSocket(ws) {
       '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
   }
 }
+// Ping now and drop the socket if nothing comes back within TAP_REPLY_MS.
+const TAP_REPLY_MS = 3000;
+let tapTimer = 0;
+function probe(ws) {
+  if (socket !== ws || ws.readyState !== 1) return;
+  const sent = Date.now();
+  try {
+    ws.send('{"type":"ping"}');
+  } catch {}
+  setTimeout(() => socket === ws && lastSeen < sent && dropSocket(ws), TAP_REPLY_MS);
+}
 window.addEventListener('offline', () => {
   if (!socket) return;
   setConnectionState('reconnecting');
   dropSocket(socket);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') reconnectNow();
+  if (document.visibilityState !== 'visible') return;
+  // Back to the tab: the socket may have died while hidden (timers are throttled there).
+  if (socket) probe(socket);
+  reconnectNow();
 });
 async function joinRoom(id) {
   if (!/^[a-f0-9]{64}$/.test(id || '')) throw new Error('招待URLを確認してください');
@@ -884,6 +903,7 @@ function renderFinal(id, saved, final) {
     type: 'state',
     phase: 'ended',
     reason: final.reason,
+    cancelled: !!final.cancelled,
     rules: final.rules,
     players,
     taken: final.taken,
@@ -996,7 +1016,15 @@ $('join-room').onclick = () =>
   });
 $('join-room').dataset.lock = '';
 function send(value) {
-  if (socket?.readyState === 1) socket.send(JSON.stringify(value));
+  const ws = socket;
+  if (ws?.readyState !== 1) return;
+  ws.send(JSON.stringify(value));
+  // Every tap gets an answer (state, miss or error). None within 3 s: check the line right away
+  // instead of waiting for the next heartbeat, so a dead board does not look alive for long.
+  if (value.type !== 'tap') return;
+  const sent = Date.now();
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => socket === ws && lastSeen < sent && probe(ws), TAP_REPLY_MS);
 }
 $('start-game').onclick = () => send({ type: 'start' });
 $('end-game').onclick = () => {
@@ -1748,6 +1776,14 @@ function showTake(t, b) {
     };
   }, 450);
 }
+function focusResults(h) {
+  const active = document.activeElement;
+  if (!active || active === document.body || $('game').contains(active))
+    h.focus({
+      preventScroll: document.body.classList.contains('stream-mode'),
+      focusVisible: false,
+    });
+}
 function renderResults(b) {
   const results = $('results');
   if (results.dataset.room === roomId) return;
@@ -1756,13 +1792,38 @@ function renderResults(b) {
   const max = Math.max(0, ...b.players.map((p) => p.score)),
     winners = b.players.filter((p) => p.score === max);
   const h = document.createElement('h2');
+  h.tabIndex = -1;
+  // 1枚も読まないうちに終わった対戦は、順位を出さずに取りやめとして伝える
+  if (b.cancelled ?? !b.round) {
+    const message =
+      b.reason === 'expired'
+        ? '対戦が始まらないまま、有効期限が切れました'
+        : '主催者が対戦を取りやめました';
+    h.textContent = message;
+    const note = document.createElement('p');
+    note.textContent = '招待URLは使えなくなりました';
+    results.replaceChildren(h, note);
+    focusResults(h);
+    $('take-live').textContent = message;
+    return;
+  }
   // だれも取らなかったときや大人数の同点は、名前を並べずに結果だけを書く
   const draw = !max
     ? '引き分け（だれも札をとりませんでした）'
     : winners.length > 3
       ? `${winners.length}人が同点で引き分け`
       : '';
-  h.textContent = draw || winners.map((p) => p.name).join(' ＆ ') + ' の勝ち！';
+  // 名前の途中で折り返さないよう、名前ごとにまとめる
+  if (draw) h.textContent = draw;
+  else
+    winners.forEach((w, i) => {
+      if (i) h.append(' ＆ ');
+      const n = document.createElement('span');
+      n.className = 'win-name';
+      n.textContent = w.name;
+      h.append(n);
+      if (i === winners.length - 1) h.append(' の勝ち！');
+    });
   const p = document.createElement('p');
   p.textContent = `最多 ${max}枚${b.reason === 'expired' ? '・有効期限切れ' : ''}・招待URLは使えなくなりました。結果は10分後に削除されます`;
   const list = document.createElement('ol');
@@ -1806,13 +1867,7 @@ function renderResults(b) {
       );
   });
   results.replaceChildren(h, p, list);
-  h.tabIndex = -1;
-  const active = document.activeElement;
-  if (!active || active === document.body || $('game').contains(active))
-    h.focus({
-      preventScroll: document.body.classList.contains('stream-mode'),
-      focusVisible: false,
-    });
+  focusResults(h);
   const win =
     draw ||
     winners.map((x) => (x.id === playerId ? 'あなた' : `${x.name}さん`)).join('と') + 'の勝ち';
@@ -1993,6 +2048,11 @@ function tickCue() {
   setText('card-timeout-text', `あと${Math.ceil(left / 1000)}秒で次の札へ`);
   if (!box.hidden) return;
   box.hidden = false;
+  // 読み上げは札ごとに1回だけ（毎秒は読まない）
+  const live = $('take-live'),
+    say = `あと${Math.ceil(left / 1000)}秒で次の札へ`;
+  live.textContent = '';
+  requestAnimationFrame(() => (live.textContent = say));
   const bar = box.querySelector('.card-timeout-bar');
   bar.getAnimations().forEach((a) => a.cancel());
   if (!still())

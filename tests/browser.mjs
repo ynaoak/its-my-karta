@@ -227,7 +227,22 @@ try {
     [720, 720],
   );
   assert.equal(await streamer.locator('#yomi-flip.is-back').count(), 1);
+  // 札が飛ばされる前の合図は、720pの配信画面でも16px以上
+  assert.ok(
+    (await streamer.evaluate(() =>
+      parseFloat(getComputedStyle(document.getElementById('card-timeout-text')).fontSize),
+    )) >= 16,
+  );
   assert.equal(await streamer.locator('#players .player').count(), 12);
+  // 横にスクロールする参加者一覧はキーボードでも届くようにする
+  assert.deepEqual(
+    await streamer.evaluate(() =>
+      ['tabindex', 'role', 'aria-label'].map((a) =>
+        document.getElementById('players').getAttribute(a),
+      ),
+    ),
+    ['0', 'group', '参加者と得点'],
+  );
   // 切断した人は、名前の省略とは別の縮まない印で示す
   await bots.evaluate(() => window.bots.pop().close());
   await streamer.locator('#players .player.disconnected .offline-mark').waitFor();
@@ -450,6 +465,10 @@ try {
   });
   await longp.locator('#card-timeout').waitFor();
   assert.match(await longp.locator('#card-timeout-text').innerText(), /^あと[1-5]秒で次の札へ$/);
+  await longp
+    .locator('#take-live')
+    .filter({ hasText: /^あと[1-5]秒で次の札へ$/ })
+    .waitFor();
   await longp.evaluate(() => (Date.now = window.__realNow));
   await longp.locator('#card-timeout').waitFor({ state: 'hidden' });
   // 通信が切れている間は札を押せない表示にし、つながり直したら戻す
@@ -489,6 +508,7 @@ try {
     ['all', { memorize: '1' }],
     ['time', { memorize: '3', duration: '10' }],
     ['target', { target: '4' }],
+    ['all', { stale: true }],
   ]) {
     await modes.goto(base);
     await modes.locator('#login').click();
@@ -497,8 +517,14 @@ try {
       await modes.locator('#demo').click();
     await modes.locator('#play-tab').click();
     await modes.locator('#mode').selectOption(mode);
-    for (const [id, value] of Object.entries(typed)) await modes.locator('#' + id).fill(value);
-    if (mode === 'time' && !typed.duration) {
+    if (typed.stale) {
+      // 時間内モードで対戦時間を消してから全札に戻しても、隠れた欄の値で止まらない
+      await modes.locator('#mode').selectOption('time');
+      await modes.locator('#duration').fill('');
+      await modes.locator('#mode').selectOption('all');
+    } else
+      for (const [id, value] of Object.entries(typed)) await modes.locator('#' + id).fill(value);
+    if (mode === 'time' && !typed.duration && !typed.stale) {
       await modes.locator('#duration').fill('0.1');
       await modes.locator('#player-name').fill('もーど');
       await modes.locator('#create-room').click();
@@ -532,6 +558,20 @@ try {
         );
       });
   }
+  // 開始前に主催者が終了したら、参加者には引き分けではなく取りやめと伝える
+  const cancelGuest = await page();
+  await cancelGuest.goto(await modes.locator('#invite').inputValue());
+  await cancelGuest.locator('#player-name').fill('さんか');
+  await cancelGuest.locator('#join-room').click();
+  await modes.locator('#players').getByText('さんか').waitFor();
+  await modes.locator('#end-game').click();
+  await cancelGuest
+    .locator('#results h2')
+    .filter({ hasText: '主催者が対戦を取りやめました' })
+    .waitFor();
+  assert.equal(await cancelGuest.locator('#results .ranking').count(), 0);
+  assert.doesNotMatch(await cancelGuest.locator('#results').innerText(), /最多|引き分け/);
+  await cancelGuest.close();
   await modes.close();
   checks++;
   const paper = await page();

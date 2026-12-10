@@ -15,6 +15,13 @@ interface Player {
   /** Round in which this player tapped a wrong card (お手つき); no taps until the next card. */
   lockedRound?: number;
 }
+interface Attachment {
+  playerId: string;
+  conn: string;
+  lastTap: number;
+  /** Last frame from the client other than auto-answered pings (or the accept time). */
+  seen: number;
+}
 interface Room {
   owner: string;
   cards: Card[];
@@ -43,6 +50,7 @@ export const FINAL_TTL_MS = 10 * 60_000;
 interface Final {
   phase: 'ended';
   reason: string;
+  cancelled: boolean;
   rules: Rules;
   players: { id: string; name: string; score: number; host: boolean }[];
   taken: string[];
@@ -50,6 +58,12 @@ interface Final {
   endedAt: number;
   expiresAt: number;
 }
+/** Stored with the snapshot (never returned): SHA-256 resume tokens, so only players get it. */
+type StoredFinal = Final & { tokens: Record<string, string> };
+/** A socket with no frame from its client (message or auto-answered ping) for this long is dead. */
+export const IDLE_MS = 40_000;
+/** While a game runs and someone is connected, the alarm also fires this often to find them. */
+export const SWEEP_MS = 15_000;
 /** Pause between a take/skip and the next card. */
 const NEXT_CARD_MS = 1500;
 /** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
@@ -116,6 +130,8 @@ export class KarutaRoom extends DurableObject<Env> {
           )
         : null,
       reason: r.reason,
+      /** Ended by the host before any card was read (reason 'cancelled'): no ranking. */
+      cancelled: r.reason === 'cancelled',
       lastTake: r.lastTake ?? null,
       lastSkip: r.lastSkip ?? null,
       cardTimeoutAt: r.phase === 'play' && r.current && r.readAt ? r.readAt + CARD_TIMEOUT_MS : 0,
@@ -143,6 +159,9 @@ export class KarutaRoom extends DurableObject<Env> {
       if (r.nextAt) times.push(r.nextAt);
       if (r.current && r.readAt) times.push(r.readAt + CARD_TIMEOUT_MS);
     }
+    // Wake up regularly to notice clients that vanished without a close (see sweep()).
+    if ((r.phase === 'memorize' || r.phase === 'play') && r.players.some((p) => p.connected))
+      times.push(Date.now() + SWEEP_MS);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1, Math.min(...times)));
   }
   private choose() {
@@ -167,6 +186,35 @@ export class KarutaRoom extends DurableObject<Env> {
     r.readAt = undefined;
     r.nextAt = now + NEXT_CARD_MS;
   }
+  /** Last sign of life from a socket's client: a message, an auto-answered ping, or the accept. */
+  private lastSeen(ws: WebSocket) {
+    const a = ws.deserializeAttachment() as Attachment | null;
+    const pinged = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0;
+    return Math.max(a?.seen ?? 0, pinged);
+  }
+  /**
+   * Sockets whose client went silent for IDLE_MS (phone lost signal, no close frame) are closed
+   * and their players marked disconnected, so the others see 切断 and an all-locked card moves on.
+   */
+  private sweep(now = Date.now()) {
+    const r = this.room!;
+    let changed = false;
+    for (const ws of this.sockets()) {
+      if (now - this.lastSeen(ws) <= IDLE_MS) continue;
+      const a = ws.deserializeAttachment() as Attachment | null;
+      try {
+        ws.close(4001, '応答がありません');
+      } catch {}
+      const p = r.players.find((x) => x.id === a?.playerId);
+      if (p && p.connected && p.conn === a?.conn) {
+        p.connected = false;
+        if (r.phase === 'lobby' && !p.host) p.joined = now;
+        changed = true;
+      }
+    }
+    if (changed) this.skipIfAllLocked(now);
+    return changed;
+  }
   /** Every connected player has missed this card: nobody can take it, so move on. */
   private skipIfAllLocked(now = Date.now()) {
     const r = this.room!;
@@ -175,6 +223,8 @@ export class KarutaRoom extends DurableObject<Env> {
   }
   private async finish(reason: string) {
     const r = this.room!;
+    // The host ended it before any card was read: no ranking, just "cancelled".
+    if (reason === 'host' && r.round === 0) reason = 'cancelled';
     r.phase = 'ended';
     r.reason = reason;
     r.current = undefined;
@@ -189,34 +239,53 @@ export class KarutaRoom extends DurableObject<Env> {
     // Everything is deleted now except a results snapshot (names, scores, taken card ids) for
     // players who were offline at the end; an alarm deletes it after FINAL_TTL_MS.
     const now = Date.now();
-    const final: Final = {
+    const final: StoredFinal = {
       phase: 'ended',
       reason,
+      cancelled: reason === 'cancelled',
       rules: r.rules,
       players: r.players.map(({ id, name, score, host }) => ({ id, name, score, host })),
       taken: r.taken,
       round: r.round,
       endedAt: now,
       expiresAt: now + FINAL_TTL_MS,
+      tokens: Object.fromEntries(r.players.filter((p) => p.resume).map((p) => [p.id, p.resume!])),
     };
     await this.ctx.storage.deleteAll();
     await this.ctx.storage.put('final', final);
     await this.ctx.storage.setAlarm(final.expiresAt);
   }
-  /** 410 for a finished (or never created) room, with the results snapshot while it lasts. */
-  private async gone() {
-    const final = await this.ctx.storage.get<Final>('final');
-    return json(
-      { error: 'この対戦は終了または期限切れです', ...(final ? { phase: 'ended', final } : {}) },
-      410,
-      'no-cache',
-    );
+  /**
+   * 410 for a finished (or never created) room. The results snapshot (names and scores) is only
+   * returned to a player of that game: /resume with a valid token, while the snapshot lasts.
+   */
+  private async gone(req?: Request) {
+    const stored = await this.ctx.storage.get<StoredFinal>('final');
+    const error = 'この対戦は終了または期限切れです';
+    if (!stored) return json({ error }, 410, 'no-cache');
+    const { tokens, ...final } = stored;
+    let player = false;
+    if (req) {
+      const b = await body(req, 4096).catch(() => null);
+      const hash = b && tokens[b.playerId];
+      player =
+        !!hash &&
+        typeof b.resume === 'string' &&
+        b.resume.length === 64 &&
+        hash === (await sha256(b.resume));
+    }
+    return json({ error, phase: 'ended', ...(player ? { final } : {}) }, 410, 'no-cache');
   }
   private async advance() {
     const r = await this.load();
     if (!r) return;
     if (r.phase === 'ended') return;
     const now = Date.now();
+    if (this.sweep(now)) {
+      await this.save();
+      await this.schedule();
+      this.broadcast();
+    }
     if (now >= r.expires) {
       await this.finish('expired');
       return;
@@ -266,7 +335,7 @@ export class KarutaRoom extends DurableObject<Env> {
         }
         await this.advance();
         const r = await this.load();
-        if (!r || r.phase === 'ended') return await this.gone();
+        if (!r || r.phase === 'ended') return await this.gone(path === '/resume' ? req : undefined);
         if (path === '/status') return json({ phase: r.phase }, 200, 'no-cache');
         if (path === '/join') {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
@@ -341,7 +410,12 @@ export class KarutaRoom extends DurableObject<Env> {
           p.conn = crypto.randomUUID();
           const pair = new WebSocketPair();
           this.ctx.acceptWebSocket(pair[1]);
-          pair[1].serializeAttachment({ playerId: p.id, conn: p.conn, lastTap: 0 });
+          pair[1].serializeAttachment({
+            playerId: p.id,
+            conn: p.conn,
+            lastTap: 0,
+            seen: Date.now(),
+          } satisfies Attachment);
           await this.save();
           this.broadcast();
           return new Response(null, { status: 101, webSocket: pair[0] });
@@ -357,6 +431,9 @@ export class KarutaRoom extends DurableObject<Env> {
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
     await this.serial(async () => {
       try {
+        // Any frame is a sign of life (checked by sweep() in advance()).
+        const seen = ws.deserializeAttachment() as Attachment | null;
+        if (seen) ws.serializeAttachment({ ...seen, seen: Date.now() });
         await this.advance();
         const r = await this.load();
         if (!r || r.phase === 'ended') return;
