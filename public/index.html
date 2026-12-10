@@ -113,6 +113,7 @@
             <li>参加者はログイン不要</li>
             <li>1対戦12人まで</li>
             <li>最大46枚</li>
+            <li>印刷して紙でも遊べる</li>
           </ul>
         </div>
         <figure class="hero-art">
@@ -254,6 +255,9 @@
             ><button id="new-deck" class="quiet">新しくつくる</button
             ><button id="refresh-cloud" class="quiet">一覧を更新</button>
           </div>
+          <div class="inline">
+            <button id="print-open" class="quiet">印刷シートを開く</button>
+          </div>
           <p id="active-deck" class="muted">未保存のかるた</p>
           <div id="cloud-list"></div>
           <button id="more-cloud" class="quiet" hidden>さらに読み込む</button>
@@ -329,6 +333,45 @@
             </p>
           </aside>
         </div>
+        <section id="table-play" class="panel" aria-labelledby="table-play-title">
+          <h2 id="table-play-title">紙の札で遊ぶ（読み上げ係）</h2>
+          <p class="muted">
+            印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
+          </p>
+          <div class="inline">
+            <button id="table-start" class="primary">読み上げをはじめる</button
+            ><button id="table-print" class="quiet">印刷シートを開く</button>
+          </div>
+          <div id="table-reader" hidden>
+            <div class="inline">
+              <label class="small-label"
+                >読み上げ<select id="table-voice">
+                  <option value="">端末の標準音声</option>
+                </select></label
+              ><label class="small-label"
+                >速さ<select id="table-rate">
+                  <option value="0.85">ゆっくり</option>
+                  <option value="1" selected>ふつう</option>
+                  <option value="1.2">はやめ</option>
+                </select></label
+              ><label class="check-label"
+                ><input id="table-show" type="checkbox" checked />ことばを画面に表示する</label
+              >
+            </div>
+            <div class="prompt" aria-live="polite">
+              <span id="table-progress"></span>
+              <b id="table-kana" class="table-kana"></b>
+              <p id="table-text"></p>
+              <small id="table-credit"></small>
+            </div>
+            <div class="inline">
+              <button id="table-next" class="primary">次の札</button
+              ><button id="table-replay" class="quiet">もう一度聞く</button
+              ><button id="table-restart" class="primary" hidden>もう一度はじめる</button
+              ><button id="table-stop" class="quiet">やめる</button>
+            </div>
+          </div>
+        </section>
         <section id="game" class="panel" hidden>
           <div class="section-head">
             <div>
@@ -400,6 +443,17 @@
           </li>
         </ol>
       </section>
+      <section id="paper" class="site-guide" aria-labelledby="paper-title">
+        <p class="eyebrow">紙のかるたにする</p>
+        <h2 id="paper-title">つくった札を印刷して<br />机を囲んで遊ぶ</h2>
+        <p>
+          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台が読み上げ係になり、録音した声で札を読み上げます。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
+        </p>
+        <p class="paper-links">
+          <a class="button-link primary" href="/#table-play">読み上げ係モードを開く</a
+          ><a class="button-link quiet" href="/set/">物理かるたセットの事前登録</a>
+        </p>
+      </section>
       <section id="faq" class="site-faq" aria-labelledby="faq-title">
         <h2 id="faq-title">よくある質問</h2>
         <details>
@@ -427,6 +481,15 @@
           </p>
         </details>
         <details>
+          <summary>紙のかるたとして遊べますか？</summary>
+          <p>
+            札づくり画面の「印刷シートを開く」から印刷できます。スマホを読み上げ係にすると、録音した声で札をランダムに読み上げます。印刷・裁断済みの札を箱でお届けするセットは、<a
+              href="/set/"
+              >物理かるたセットのページ</a
+            >で事前登録を受け付けています。
+          </p>
+        </details>
+        <details>
           <summary>対戦が終わると、つくったかるたも消えますか？</summary>
           <p>
             終了・期限切れで対戦データと招待URLは無効になりますが、クラウドに保存した編集用かるたは残ります。あとから読み込んで編集し、新しい対戦URLを作成できます。
@@ -437,8 +500,19 @@
     <footer>
       <img class="brand-mark" src="/favicon.svg" width="48" height="48" alt="" />
       <p>わたしのかるた <small>配信者とリスナーの、かるた制作室。</small></p>
-      <nav aria-label="サイト案内"><a href="#about">遊び方</a><a href="#faq">よくある質問</a></nav>
+      <nav aria-label="サイト案内">
+        <a href="#about">遊び方</a><a href="#faq">よくある質問</a
+        ><a href="/set/">物理かるたセット</a>
+      </nav>
     </footer>
+    <section id="print-sheet" aria-label="印刷シート" hidden>
+      <div class="print-bar">
+        <button id="print-go" class="primary">印刷する</button
+        ><button id="print-close" class="quiet">閉じる</button>
+      </div>
+      <p id="print-notice" role="status"></p>
+      <div id="print-body"></div>
+    </section>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

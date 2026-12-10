@@ -681,28 +681,31 @@ function stopSound() {
     playbackUrl = null;
   }
 }
-async function readPrompt() {
+async function speak({ text, audio, audioText }, current = () => true) {
   stopSound();
-  if (!sound || !game?.prompt || game.phase !== 'play') return;
-  const prompt = game.prompt,
-    round = game.round;
-  if (prompt.audio && (!prompt.audioText || prompt.audioText === prompt.text)) {
-    playback = new Audio(prompt.audio);
+  if (audio && (!audioText || audioText === text)) {
+    playback = new Audio(audio);
     try {
       await playback.play();
       return;
     } catch {
-      if (game.round !== round) return;
+      if (!current()) return;
       notice('音声再生ができませんでした。端末の読み上げを使います');
     }
   }
-  if (game.round !== round || game.phase !== 'play') return;
-  const speech = new SpeechSynthesisUtterance(prompt.text);
+  if (!current()) return;
+  const speech = new SpeechSynthesisUtterance(text);
   speech.lang = 'ja-JP';
   speech.rate = Number($('speech-rate').value);
   speech.voice =
     speechSynthesis.getVoices().find((v) => v.voiceURI === $('speech-voice').value) || null;
   speechSynthesis.speak(speech);
+}
+async function readPrompt() {
+  stopSound();
+  if (!sound || !game?.prompt || game.phase !== 'play') return;
+  const round = game.round;
+  await speak(game.prompt, () => game.round === round && game.phase === 'play');
 }
 $('enable-sound').onclick = () => {
   sound = !sound;
@@ -712,15 +715,182 @@ $('enable-sound').onclick = () => {
 };
 $('replay').onclick = readPrompt;
 function speechVoices() {
-  const select = $('speech-voice'),
-    selected = select.value;
-  select.replaceChildren(new Option('端末の標準音声', ''));
-  for (const v of speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang)))
-    select.add(new Option(v.name, v.voiceURI));
-  select.value = selected;
+  for (const id of ['speech-voice', 'table-voice']) {
+    const select = $(id),
+      selected = select.value;
+    select.replaceChildren(new Option('端末の標準音声', ''));
+    for (const v of speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang)))
+      select.add(new Option(v.name, v.voiceURI));
+    select.value = selected;
+  }
+}
+for (const [a, b] of [
+  ['speech-voice', 'table-voice'],
+  ['speech-rate', 'table-rate'],
+]) {
+  $(a).onchange = () => ($(b).value = $(a).value);
+  $(b).onchange = () => ($(a).value = $(b).value);
 }
 speechSynthesis.onvoiceschanged = speechVoices;
 speechVoices();
+const printable = () =>
+  draft.cards
+    .filter((c) => c.text?.trim())
+    .sort((a, b) => KANA.indexOf(a.kana) - KANA.indexOf(b.kana));
+function unsavedNote() {
+  const dirty = Object.entries(draft.edits).some(([k, e]) => {
+    const c = draft.cards.find((c) => c.kana === k);
+    return c ? JSON.stringify(c) !== JSON.stringify(e) : !!(e.text?.trim() || e.image);
+  });
+  return dirty ? '保存していない編集があります。「この札を保存」した札だけが対象です。' : '';
+}
+const NO_CARDS = '印刷できる札がありません。札を保存してください。';
+let printOpener = null;
+function sheetCard(c, kind) {
+  const el = document.createElement('div'),
+    kana = document.createElement('b');
+  el.className = `pcard ${kind}`;
+  kana.className = 'pkana';
+  kana.textContent = c.kana;
+  if (kind === 'torifuda') {
+    if (c.image) {
+      const img = document.createElement('img');
+      img.src = c.image;
+      img.alt = '';
+      el.append(img);
+    }
+    el.append(kana);
+  } else {
+    const text = document.createElement('p');
+    text.className = 'ptext';
+    text.textContent = c.text;
+    el.append(kana, text);
+  }
+  return el;
+}
+function openPrint(opener) {
+  const cards = printable(),
+    body = $('print-body');
+  body.replaceChildren();
+  $('print-notice').textContent = cards.length
+    ? unsavedNote()
+    : [NO_CARDS, unsavedNote()].filter(Boolean).join(' ');
+  $('print-go').hidden = !cards.length;
+  const credits = [...new Set(cards.map((c) => c.credit?.trim()).filter(Boolean))];
+  for (const [kind, name] of [
+    ['torifuda', '取り札'],
+    ['yomifuda', '読み札'],
+  ])
+    for (let i = 0; cards.length && i < cards.length; i += 9) {
+      const page = document.createElement('section'),
+        h = document.createElement('h2'),
+        grid = document.createElement('div');
+      page.className = 'print-page';
+      h.textContent = `${draft.title}｜${name}（${i / 9 + 1}/${Math.ceil(cards.length / 9)}）`;
+      grid.className = 'print-grid';
+      grid.append(...cards.slice(i, i + 9).map((c) => sheetCard(c, kind)));
+      page.append(h, grid);
+      if (credits.length) {
+        const f = document.createElement('small');
+        f.textContent = `音声クレジット：${credits.join(' / ')}`;
+        page.append(f);
+      }
+      body.append(page);
+    }
+  printOpener = opener;
+  $('print-sheet').hidden = false;
+  document.body.classList.add('print-open');
+  $('print-sheet').scrollTop = 0;
+  $('print-close').focus({ preventScroll: true });
+}
+function closePrint() {
+  $('print-sheet').hidden = true;
+  document.body.classList.remove('print-open');
+  printOpener?.focus({ preventScroll: true });
+}
+async function printSheet() {
+  const imgs = [...$('print-body').querySelectorAll('img')];
+  await Promise.race([
+    Promise.all(imgs.map((i) => i.decode().catch(() => {}))),
+    new Promise((r) => setTimeout(r, 4000)),
+  ]);
+  window.print();
+}
+$('print-open').onclick = () => openPrint($('print-open'));
+$('table-print').onclick = () => openPrint($('table-print'));
+$('print-close').onclick = closePrint;
+$('print-go').onclick = () => printSheet().catch(error);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('print-sheet').hidden) closePrint();
+});
+let table = null;
+function shuffle(list) {
+  const a = [...list],
+    r = new Uint32Array(a.length);
+  crypto.getRandomValues(r);
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = r[i] % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+function renderTable() {
+  const done = table.i >= table.order.length,
+    c = table.order[table.i];
+  $('table-reader').hidden = false;
+  $('table-start').hidden = true;
+  $('table-next').hidden = $('table-replay').hidden = done;
+  $('table-restart').hidden = !done;
+  $('table-progress').textContent = done ? '' : `${table.i + 1} / ${table.order.length} 枚目`;
+  $('table-kana').textContent = !done && $('table-show').checked ? c.kana : '';
+  $('table-text').textContent = done
+    ? 'すべての札を読みました'
+    : $('table-show').checked
+      ? c.text
+      : 'ことばは表示していません。音声を聞いて札を探します';
+  $('table-credit').textContent = !done && c.credit ? c.credit : '';
+}
+function readTable() {
+  const c = table?.order[table.i];
+  if (!c) return stopSound();
+  const t = table;
+  speak(c, () => table === t && table.order[table.i] === c).catch(error);
+}
+function startTable() {
+  const cards = printable();
+  if (!cards.length) return notice(NO_CARDS);
+  stopSound();
+  notice(unsavedNote());
+  table = { order: shuffle(cards), i: 0 };
+  renderTable();
+  readTable();
+}
+function stopTable() {
+  stopSound();
+  table = null;
+  $('table-reader').hidden = true;
+  $('table-start').hidden = false;
+  $('table-start').focus({ preventScroll: true });
+}
+$('table-start').onclick = $('table-restart').onclick = startTable;
+$('table-next').onclick = () => {
+  if (!table) return;
+  table.i++;
+  renderTable();
+  readTable();
+};
+$('table-replay').onclick = readTable;
+$('table-stop').onclick = stopTable;
+$('table-show').onchange = () => table && renderTable();
+function openTable() {
+  if (location.hash !== '#table-play') return;
+  switchTab(true);
+  $('table-play').scrollIntoView({
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    block: 'start',
+  });
+}
+window.addEventListener('hashchange', openTable);
 function renderGame(b) {
   game = b;
   clockSkew = b.serverNow - Date.now();
@@ -896,6 +1066,7 @@ async function authChanged() {
 }
 async function init() {
   restore();
+  openTable();
   const room = new URLSearchParams(location.search).get('room');
   if (room) {
     document.body.classList.add('room-view');

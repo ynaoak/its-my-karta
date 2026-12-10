@@ -91,6 +91,43 @@ try {
   await host.locator('#card-text').filter({}).waitFor();
   assert.equal(await host.locator('#card-text').inputValue(), 'ゲストの途中入力');
   checks++;
+  const paper = await page();
+  await paper.addInitScript(() => {
+    window.__spoken = [];
+    speechSynthesis.speak = (u) => window.__spoken.push(u.text);
+  });
+  await paper.goto(base);
+  await paper.locator('#demo').click();
+  await paper.goto(base + '/#table-play');
+  await paper.reload();
+  await paper.locator('#table-play').waitFor({ state: 'visible' });
+  await paper.locator('#table-start').click();
+  await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal((await paper.locator('#table-text').innerText()).length > 0, true);
+  assert.equal((await paper.evaluate(() => window.__spoken)).length, 1);
+  await paper.locator('#table-next').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  await paper.locator('#table-stop').click();
+  await paper.locator('#table-reader').waitFor({ state: 'hidden' });
+  await paper.locator('#table-start').click();
+  for (let i = 0; i < 5; i++) await paper.locator('#table-next').click();
+  await paper.getByText('すべての札を読みました').waitFor();
+  await paper.locator('#table-restart').waitFor({ state: 'visible' });
+  checks++;
+  await paper.locator('#table-print').click();
+  await paper.locator('#print-sheet').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('.pcard.torifuda').count(), 5);
+  assert.equal(await paper.locator('.pcard.yomifuda').count(), 5);
+  await paper.evaluate(() => {
+    window.print = () => {
+      window.__printed = true;
+    };
+  });
+  await paper.locator('#print-go').click();
+  await paper.waitForFunction(() => window.__printed === true);
+  await paper.locator('#print-close').click();
+  await paper.locator('#print-sheet').waitFor({ state: 'hidden' });
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -100,7 +137,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, guest capture, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();
