@@ -138,7 +138,8 @@ try {
   await paper.locator('#table-reader').waitFor({ state: 'hidden' });
   await paper.locator('#table-start').click();
   for (let i = 0; i < 5; i++) await paper.locator('#table-next').click();
-  await paper.getByText('すべての札を読みました').waitFor();
+  await paper.locator('#table-text').filter({ hasText: 'すべての札を読みました' }).waitFor();
+  assert.equal(await paper.locator('#table-announce').innerText(), 'すべての札を読みました');
   await paper.locator('#table-restart').waitFor({ state: 'visible' });
   assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-restart');
   checks++;
@@ -183,10 +184,34 @@ try {
   await paper.locator('#paper a[href$="#table-play"]').click();
   await paper.locator('#play-screen').waitFor({ state: 'visible' });
   assert.equal(await paper.locator('#editor-screen').isHidden(), true);
+  const toast = await page();
+  await toast.setViewportSize({ width: 375, height: 700 });
+  await toast.goto(base);
+  assert.equal(await toast.locator('#notice').isVisible(), false);
+  await toast.locator('#save-card').click();
+  await toast.locator('#notice').filter({ hasText: 'ログイン' }).waitFor({ state: 'visible' });
+  const box = await toast.locator('#notice').boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 700 && box.x >= 0 && box.x + box.width <= 375);
+  assert.ok(
+    parseFloat(await toast.locator('#notice').evaluate((n) => getComputedStyle(n).fontSize)) >= 14,
+  );
+  await toast.locator('#notice-close').click();
+  await toast.locator('#notice').waitFor({ state: 'hidden' });
+  await toast.locator('#demo').click();
+  await toast.locator('#notice').waitFor({ state: 'visible' });
+  assert.equal(await toast.locator('#notice-close').isHidden(), true);
+  await toast.locator('#notice').waitFor({ state: 'hidden', timeout: 9000 });
+  await toast.goto(base);
+  await toast.keyboard.press('Tab');
+  assert.equal(await toast.evaluate(() => document.activeElement?.className), 'skip-link');
+  await toast.keyboard.press('Enter');
+  assert.equal(await toast.evaluate(() => document.activeElement?.id), 'main');
+  checks++;
   const empty = await page();
   await empty.goto(base + '/#table-play');
   await empty.locator('#table-demo').waitFor({ state: 'visible' });
   assert.equal(await empty.locator('#table-start').isDisabled(), true);
+  assert.equal(await empty.evaluate(() => document.activeElement?.id), 'table-play-title');
   assert.match(await empty.locator('#table-status').innerText(), /まだ札がありません/);
   await empty.locator('#table-to-editor').click();
   await empty.locator('#editor-screen').waitFor({ state: 'visible' });

@@ -43,7 +43,9 @@ try {
   assert.equal(redirected.headers.get('Location'), site + '/?room=example');
   const api = await mf.dispatchFetch(site + '/api/config');
   assert.match(api.headers.get('X-Robots-Tag'), /noindex/);
-  assert.equal((await mf.dispatchFetch(site + '/does-not-exist')).status, 404);
+  const missing = await mf.dispatchFetch(site + '/does-not-exist');
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /ページが見つかりません/);
   const setPage = await mf.dispatchFetch(site + '/set/');
   assert.equal(setPage.status, 200);
   assert.ok(!setPage.headers.get('X-Robots-Tag')?.includes('noindex'));

@@ -92,7 +92,12 @@ export async function setup({ engine = false } = {}) {
               },
             });
           } catch {
-            return new Response('not found', { status: 404 });
+            if (new URL(req.url).pathname.startsWith('/api/'))
+              return new Response('not found', { status: 404 });
+            return new Response(await readFile('public/404.html'), {
+              status: 404,
+              headers: { 'Content-Type': 'text/html' },
+            });
           }
         },
       },

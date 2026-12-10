@@ -23,11 +23,16 @@ let socket = null,
   clockSkew = 0,
   libraryCursor = null,
   voices = [];
-function notice(message) {
-  $('notice').textContent = message;
+let noticeTimer = null;
+function notice(message, sticky = false) {
+  clearTimeout(noticeTimer);
+  $('notice-text').textContent = message || '';
+  $('notice-close').hidden = !sticky || !message;
+  if (message && !sticky) noticeTimer = setTimeout(() => notice(''), 6000);
 }
+$('notice-close').onclick = () => notice('');
 function error(e) {
-  notice(e.message || String(e));
+  notice(e.message || String(e), true);
 }
 function key() {
   return `karuta-draft:${account || 'guest'}`;
@@ -871,7 +876,9 @@ function renderTable() {
   $('table-restart').hidden = !done;
   $('table-prev').disabled = table.i === 0;
   $('table-progress').textContent = done ? '' : `${table.i + 1} / ${table.order.length} 枚目`;
-  $('table-announce').textContent = $('table-progress').textContent;
+  $('table-announce').textContent = done
+    ? 'すべての札を読みました'
+    : $('table-progress').textContent;
   $('table-kana').textContent = !done && $('table-show').checked ? c.kana : '';
   $('table-text').textContent = done
     ? 'すべての札を読みました'
@@ -1157,7 +1164,17 @@ async function authChanged() {
 }
 async function init() {
   restore();
-  if (location.hash === '#table-play') openTable();
+  if (location.hash === '#table-play') {
+    syncTable();
+    openTable();
+    // The browser's own fragment navigation can drop focus to <body> after load.
+    if (document.readyState !== 'complete')
+      window.addEventListener(
+        'load',
+        () => document.activeElement === document.body && openTable(),
+        { once: true },
+      );
+  }
   const room = new URLSearchParams(location.search).get('room');
   if (room) {
     document.body.classList.add('room-view');

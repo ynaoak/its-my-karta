@@ -76,7 +76,7 @@ export async function setRequests(req: Request, env: Env): Promise<Response> {
   const now = Date.now();
   const b = await body(req, 4_000);
   assert(b && typeof b === 'object', 'リクエストが不正です');
-  const honeypot = typeof b.website === 'string' && b.website.length > 0;
+  const honeypot = typeof b.hp_field === 'string' && b.hp_field.length > 0;
   // Invalid requests (typos) are rejected without counting toward the rate limit.
   const r = honeypot ? null : validateSetRequest(b);
   if (!(await recordHit(req, env, now))) {

@@ -91,6 +91,7 @@
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
+    <a class="skip-link" href="#main">本文へ移動</a>
     <header>
       <a class="brand" href="/"
         ><img
@@ -110,7 +111,7 @@
         </div>
       </div>
     </header>
-    <main>
+    <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <p class="hero-kicker">VTuberの参加型配信に。</p>
@@ -126,6 +127,7 @@
             <li>参加者はログイン不要</li>
             <li>1対戦12人まで</li>
             <li>最大46枚</li>
+            <li>家族や教室のかるたにも</li>
             <li><a href="#paper">印刷して紙でも遊べる</a></li>
           </ul>
         </div>
@@ -165,7 +167,10 @@
           <span class="tab-number">2</span> <strong>対戦・紙で遊ぶ</strong>
         </button>
       </nav>
-      <p id="notice" role="status" aria-live="polite"></p>
+      <div id="notice" role="status" aria-live="polite">
+        <span id="notice-text"></span
+        ><button id="notice-close" type="button" class="quiet" hidden>閉じる</button>
+      </div>
       <div id="editor-screen" role="tabpanel" aria-labelledby="editor-tab">
         <section class="section-head">
           <div>

@@ -116,6 +116,7 @@
     </script>
   </head>
   <body class="set-body">
+    <a class="skip-link" href="#main">本文へ移動</a>
     <header class="set-header">
       <a class="brand" href="/"
         ><img
@@ -128,7 +129,7 @@
       >
       <a class="set-header-link" href="/">オンラインで札をつくる</a>
     </header>
-    <main class="set-page">
+    <main class="set-page" id="main" tabindex="-1">
       <section class="set-hero" aria-labelledby="set-title">
         <div class="set-hero-copy">
           <p class="set-kicker">音声つき物理かるたセット｜事前登録受付中</p>
@@ -321,10 +322,10 @@
                 <textarea id="set-message" name="message" rows="4" maxlength="500"></textarea>
               </div>
               <div class="set-trap" aria-hidden="true">
-                <label for="set-website">入力しないでください</label>
+                <label for="set-hp-field">入力しないでください</label>
                 <input
-                  id="set-website"
-                  name="website"
+                  id="set-hp-field"
+                  name="hp_field"
                   type="text"
                   tabindex="-1"
                   autocomplete="off"
@@ -358,7 +359,7 @@
           <div class="set-privacy">
             <h3 class="set-h3" id="privacy">お預かりする情報</h3>
             <p class="set-p">
-              メールアドレスと、フォームで選んだ内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。登録情報は、販売開始のお知らせを送ったあと、または受付を終了したときに削除します。
+              メールアドレスと、フォームに入力・選択した内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。登録情報は、販売開始のお知らせを送ったあと、または受付を終了したときに削除します。連続した送信を防ぐため、IPアドレスを元に戻せない形に変換した値を24時間だけ保存します。
             </p>
             <!-- TODO: 運営者名と連絡先（メールまたはフォーム）を記載 -->
             <p class="set-p">削除の依頼先：準備中（公開前に記載します）</p>
@@ -438,7 +439,7 @@
               useCase: f.get('useCase'),
               message: f.get('message') || undefined,
               consent: f.get('consent') === 'on',
-              website: f.get('website') || undefined,
+              hp_field: f.get('hp_field') || undefined,
             }),
           });
           const data = await r.json().catch(() => ({}));

@@ -246,7 +246,7 @@ try {
   assert.equal((await reg({ ...valid, message: 'あ'.repeat(501) })).status, 400);
   assert.equal((await reg({ ...valid, consent: undefined })).status, 400);
   assert.equal((await reg({ ...valid, consent: 'true' })).status, 400);
-  sr = await reg({ ...valid, email: 'bot@example.com', website: 'http://spam.example' });
+  sr = await reg({ ...valid, email: 'bot@example.com', hp_field: 'http://spam.example' });
   assert.equal(sr.status, 201);
   assert.equal(await count("WHERE email = 'bot@example.com'"), 0);
   sr = await reg({ ...valid, email: 'evil@example.com' }, { Origin: 'https://evil.example' });
@@ -263,7 +263,7 @@ try {
   assert.ok((await sr.json()).error);
   assert.equal(sr.headers.get('Retry-After'), '600');
   assert.equal(await count("WHERE email = 'rate5@example.com'"), 0);
-  assert.equal((await reg({ ...valid, website: 'x' }, limited)).status, 429);
+  assert.equal((await reg({ ...valid, hp_field: 'x' }, limited)).status, 429);
   assert.equal((await reg({ ...valid, email: 'other-ip@example.com' })).status, 201);
   const typo = { 'CF-Connecting-IP': '198.51.100.8' };
   for (let i = 0; i < 6; i++)
