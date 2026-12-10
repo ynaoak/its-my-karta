@@ -332,6 +332,11 @@
 .set-consent {
   margin-bottom: 16px;
 }
+.set-consent a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .set-trap {
   position: absolute;
   left: -10000px;

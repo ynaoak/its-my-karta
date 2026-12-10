@@ -59,6 +59,7 @@ npx wrangler d1 create its-my-karta-db
 npx wrangler secret put CLERK_PUBLISHABLE_KEY
 npx wrangler secret put CLERK_JWT_KEY
 npx wrangler secret put CLERK_AUTHORIZED_PARTIES
+npx wrangler secret put RATE_SALT   # ランダムな長い文字列（事前登録のレート制限ハッシュ用）
 npm run db:migrate:remote
 npm run deploy
 ```

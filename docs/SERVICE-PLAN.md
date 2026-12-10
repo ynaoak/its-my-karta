@@ -123,4 +123,5 @@ D はハードの責任を負うため、自社で作らない。音声書き込
 
 - 登録データの確認：`npx wrangler d1 execute its-my-karta-db --remote --command "SELECT plan, sets, use_case, created_at FROM set_requests ORDER BY created_at DESC LIMIT 50"`
 - 削除依頼：`DELETE FROM set_requests WHERE email = ?` を実行する
+- レート制限のIPハッシュは `RATE_SALT` で鍵付き（HMAC-SHA-256）にする：`npx wrangler secret put RATE_SALT`（ランダムな長い文字列）。未設定でも動くが、設定を推奨。保存した値は毎時のcron（`scheduled`）と送信時に、24時間より古いものを削除する
 - 本番に反映するには `npm run db:migrate:remote` で `migrations/0002_set_requests.sql` を適用する

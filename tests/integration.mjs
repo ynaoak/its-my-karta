@@ -273,6 +273,29 @@ try {
   assert.ok(hits.length >= 7);
   assert.ok(hits.every((h) => /^[a-f0-9]{64}$/.test(h.key)));
   ok();
+  const sched = await (await mf.getWorker()).scheduled({ cron: '17 * * * *' });
+  assert.equal(sched.outcome, 'ok');
+  assert.equal(
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n,
+    hits.length,
+  );
+  await db
+    .prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)')
+    .bind('old', Date.now() - 25 * 3600_000)
+    .run();
+  assert.equal((await (await mf.getWorker()).scheduled({ cron: '17 * * * *' })).outcome, 'ok');
+  assert.equal(
+    (await db.prepare("SELECT COUNT(*) AS n FROM set_request_hits WHERE key = 'old'").first()).n,
+    0,
+  );
+  assert.equal(
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n,
+    hits.length,
+  );
+  const big = await reg({ ...valid, message: 'あ'.repeat(5000) });
+  assert.equal(big.status, 413);
+  assert.equal((await big.json()).error, '送信内容が大きすぎます');
+  ok();
   console.log(
     `PASS ${checks} integration groups: real D1, R2, Clerk JWT verification, concurrent capture, all/time/target/host/expiry deletion`,
   );

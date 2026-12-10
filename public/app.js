@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id),
   KANA = [
     ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん',
   ];
-let clerk = null,
+let appConfig = null,
+  clerk = null,
   account = null,
   epoch = 0,
   draft = { title: 'わたしのかるた', cards: [], edits: {}, active: null },
@@ -176,6 +177,7 @@ async function saveCard() {
   notice(`「${kana}」の札を保存しました`);
 }
 function switchTab(play) {
+  if (!play && table) stopTable();
   $('editor-screen').hidden = play;
   $('play-screen').hidden = !play;
   $('editor-tab').setAttribute('aria-selected', String(!play));
@@ -442,7 +444,11 @@ function makeDemo() {
   }
   persist();
   updateInputs();
-  notice('おためしの札を作りました。ログインして保存・対戦できます');
+  notice(
+    appConfig?.clerkKey
+      ? 'おためしの札を作りました。ログインして保存・対戦できます'
+      : 'おためしの札を5枚つくりました。印刷シートや読み上げ係モードで試せます。',
+  );
 }
 $('demo').onclick = makeDemo;
 async function listCloud(append = false) {
@@ -766,7 +772,8 @@ function unsavedNote() {
 const NO_CARDS =
   'まだ札がありません。おためしの札を5枚つくるか、札づくり画面で札を保存してください（保存には無料のログインが必要です）。';
 let printOpener = null;
-const behindPrint = () => document.querySelectorAll('body > header, body > main, body > footer');
+const behindPrint = () =>
+  document.querySelectorAll('body > .skip-link, body > header, body > main, body > footer');
 function sheetCard(c, kind) {
   const el = document.createElement('div'),
     kana = document.createElement('b');
@@ -845,7 +852,24 @@ $('table-print').onclick = () => openPrint($('table-print'));
 $('print-close').onclick = closePrint;
 $('print-go').onclick = () => printSheet().catch(error);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('print-sheet').hidden) closePrint();
+  const sheet = $('print-sheet');
+  if (sheet.hidden) return;
+  if (e.key === 'Escape') return closePrint();
+  if (e.key !== 'Tab') return;
+  const items = [
+    ...sheet.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'),
+  ].filter((el) => !el.disabled && !el.hidden && el.tabIndex >= 0 && el.getClientRects().length);
+  if (!items.length) return e.preventDefault();
+  const first = items[0],
+    last = items[items.length - 1],
+    active = document.activeElement;
+  if (!sheet.contains(active) || (e.shiftKey && active === first)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
 });
 let table = null;
 function shuffle(list) {
@@ -1184,6 +1208,7 @@ async function init() {
   }
   try {
     const config = await api('/api/config');
+    appConfig = config;
     if (!config.clerkKey) {
       $('auth-status').textContent = 'ログインの準備中';
       notice(

@@ -157,6 +157,16 @@ try {
     await paper.evaluate(() => document.activeElement?.closest('#print-sheet') !== null),
     true,
   );
+  assert.equal(await paper.evaluate(() => document.querySelector('body > .skip-link').inert), true);
+  for (let i = 0; i < 6; i++) {
+    await paper.keyboard.press('Tab');
+    assert.equal(
+      await paper.evaluate(() => !!document.activeElement?.closest('#print-sheet')),
+      true,
+    );
+  }
+  await paper.keyboard.press('Shift+Tab');
+  assert.equal(await paper.evaluate(() => !!document.activeElement?.closest('#print-sheet')), true);
   assert.equal(await paper.locator('.pcard.torifuda').count(), 5);
   assert.equal(await paper.locator('.pcard.yomifuda').count(), 5);
   await paper.evaluate(() => {

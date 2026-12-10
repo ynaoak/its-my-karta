@@ -49,17 +49,34 @@ export function validateSetRequest(b: any): SetRequest {
   return { email, plan: b.plan, sets: b.sets, useCase: b.useCase, message };
 }
 
-async function sha256Hex(text: string) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+// Keyed with RATE_SALT when set (HMAC-SHA-256); plain SHA-256 otherwise.
+async function hashHex(text: string, salt?: string) {
+  const data = new TextEncoder().encode(text);
+  let digest: ArrayBuffer;
+  if (salt) {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(salt),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    digest = await crypto.subtle.sign('HMAC', key, data);
+  } else digest = await crypto.subtle.digest('SHA-256', data);
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+export async function cleanupHits(db: D1Database, now = Date.now()) {
+  await db
+    .prepare('DELETE FROM set_request_hits WHERE at < ?')
+    .bind(now - DAY_MS)
+    .run();
 }
 
 async function recordHit(req: Request, env: Env, now: number) {
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-  const key = await sha256Hex(ip + ':' + new Date(now).toISOString().slice(0, 10));
-  await env.DB.prepare('DELETE FROM set_request_hits WHERE at < ?')
-    .bind(now - DAY_MS)
-    .run();
+  const key = await hashHex(ip + ':' + new Date(now).toISOString().slice(0, 10), env.RATE_SALT);
+  await cleanupHits(env.DB, now);
   // Insert first, then count including this hit, so concurrent requests cannot slip past the limit.
   await env.DB.prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)').bind(key, now).run();
   const row = await env.DB.prepare(
@@ -74,7 +91,7 @@ export async function setRequests(req: Request, env: Env): Promise<Response> {
   assert(req.method === 'POST', 'Method not allowed', 405);
   assert(req.headers.get('Origin') === new URL(req.url).origin, 'Forbidden', 403);
   const now = Date.now();
-  const b = await body(req, 4_000);
+  const b = await body(req, 4_000, '送信内容が大きすぎます');
   assert(b && typeof b === 'object', 'リクエストが不正です');
   const honeypot = typeof b.hp_field === 'string' && b.hp_field.length > 0;
   // Invalid requests (typos) are rejected without counting toward the rate limit.

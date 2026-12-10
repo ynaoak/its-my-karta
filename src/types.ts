@@ -8,6 +8,7 @@ export interface Env {
   CLERK_AUTHORIZED_PARTIES?: string;
   VOICEVOX_ENGINE_URL?: string;
   VOICEVOX_API_KEY?: string;
+  RATE_SALT?: string;
 }
 export interface Card {
   id: string;
@@ -96,9 +97,9 @@ export function rules(v: any): Rules {
     target: v.target,
   };
 }
-export async function body(req: Request, max = 100_000): Promise<any> {
+export async function body(req: Request, max = 100_000, tooLarge?: string): Promise<any> {
   assert(req.headers.get('content-type')?.startsWith('application/json'), 'JSONが必要です', 415);
-  const bytes = await readLimited(req, max);
+  const bytes = await readLimited(req, max, tooLarge);
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
@@ -108,6 +109,7 @@ export async function body(req: Request, max = 100_000): Promise<any> {
 export async function readLimited(
   req: { body: ReadableStream<Uint8Array> | null },
   max: number,
+  tooLarge = 'ファイルが大きすぎます',
 ): Promise<Uint8Array> {
   const r = req.body?.getReader();
   assert(r, '本文が必要です');
@@ -119,7 +121,7 @@ export async function readLimited(
     size += x.value.length;
     if (size > max) {
       await r.cancel();
-      throw new HttpError(413, 'ファイルが大きすぎます');
+      throw new HttpError(413, tooLarge);
     }
     chunks.push(x.value);
   }

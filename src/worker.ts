@@ -4,9 +4,12 @@ import { decks } from './decks';
 import { body, cards, checkMedia, rules, json, assert, HttpError, type Env } from './types';
 import { upload, serve } from './media';
 import { voicevox } from './voicevox';
-import { setRequests } from './setRequests';
+import { setRequests, cleanupHits } from './setRequests';
 export { KarutaRoom } from './room';
 export default {
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    await cleanupHits(env.DB);
+  },
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
       const url = new URL(req.url),
