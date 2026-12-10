@@ -396,7 +396,9 @@
     padding-top: 8px;
   }
   .set-hero-art {
-    height: 240px;
+    /* 高さ固定の絵を先に置き、和文フォントの読み込みで位置がずれないようにする */
+    order: -1;
+    height: 200px;
     justify-self: start;
   }
   .set-tori {
