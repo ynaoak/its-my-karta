@@ -3,7 +3,39 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { build } from 'esbuild';
 import { generateKeyPair, exportSPKI, SignJWT } from 'jose';
 import { readFile } from 'node:fs/promises';
+// Emulation of Workers Static Assets' public/_headers: rules in file order, `*` splats and
+// `:name` placeholders, values joined with ", " when set twice, and `! Name` to detach.
+export function parseHeaders(text) {
+  const rules = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (!/^\s/.test(line)) {
+      const source = line
+        .trim()
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*')
+        .replace(/:[a-z]\w*/gi, '[^/]+');
+      rules.push({ match: new RegExp('^' + source + '$'), ops: [] });
+    } else if (line.trim().startsWith('! ')) rules.at(-1).ops.push([line.trim().slice(2), null]);
+    else {
+      const i = line.indexOf(':');
+      rules.at(-1).ops.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+    }
+  }
+  /** Header ops for a path, merged: [[name, value]]; value null means "delete" (detached). */
+  return (path) => {
+    const out = new Map();
+    for (const rule of rules.filter((r) => r.match.test(path)))
+      for (const [name, value] of rule.ops) {
+        const key = name.toLowerCase();
+        if (value === null) out.set(key, [name, null]);
+        else out.set(key, [name, out.get(key)?.[1] ? out.get(key)[1] + ', ' + value : value]);
+      }
+    return [...out.values()];
+  };
+}
 export async function setup({ engine = false } = {}) {
+  const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
   const scriptPath = `.cache/test-worker-${randomUUID()}.mjs`;
   const engineRequests = [];
   const audit = JSON.parse(await readFile('docs/voicevox-audit.json', 'utf8'));
@@ -68,46 +100,64 @@ export async function setup({ engine = false } = {}) {
         : {}),
       serviceBindings: {
         ASSETS: async (req) => {
-          try {
-            const path = new URL(req.url).pathname;
-            const file = path === '/' ? 'index.html' : path.slice(1);
-            if (file.includes('..')) return new Response('bad', { status: 400 });
-            const b = await readFile('public/' + file);
-            const ext = file.split('.').pop();
-            return new Response(b, {
-              headers: {
-                'Content-Type':
-                  {
-                    html: 'text/html',
-                    js: 'text/javascript',
-                    mjs: 'text/javascript',
-                    css: 'text/css',
-                    wasm: 'application/wasm',
-                    json: 'application/json',
-                    xml: 'application/xml',
-                    txt: 'text/plain',
-                    svg: 'image/svg+xml',
-                    png: 'image/png',
-                  }[ext] || 'application/octet-stream',
-              },
-            });
-          } catch {
-            return new Response('not found', { status: 404 });
-          }
+          const res = await serveAsset(req);
+          for (const [k, v] of staticHeaders(new URL(req.url).pathname))
+            if (v === null) res.headers.delete(k);
+            else res.headers.set(k, v);
+          return res;
         },
       },
     }),
   );
+  async function serveAsset(req) {
+    try {
+      const path = new URL(req.url).pathname;
+      const file = path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1);
+      if (file.includes('..') || file === '_headers') throw new Error('not an asset');
+      const b = await readFile('public/' + file);
+      const ext = file.split('.').pop();
+      return new Response(b, {
+        headers: {
+          'Content-Type':
+            {
+              html: 'text/html',
+              js: 'text/javascript',
+              mjs: 'text/javascript',
+              css: 'text/css',
+              wasm: 'application/wasm',
+              json: 'application/json',
+              xml: 'application/xml',
+              txt: 'text/plain',
+              svg: 'image/svg+xml',
+              png: 'image/png',
+            }[ext] || 'application/octet-stream',
+        },
+      });
+    } catch {
+      if (new URL(req.url).pathname.startsWith('/api/'))
+        return new Response('not found', { status: 404 });
+      return new Response(await readFile('public/404.html'), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+  }
   await mf.ready;
   const db = await mf.getD1Database('DB');
-  const sql = await readFile('migrations/0001_decks.sql', 'utf8');
-  await db.batch(
-    sql
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((s) => db.prepare(s)),
-  );
+  for (const migration of [
+    '0001_decks.sql',
+    '0002_set_requests.sql',
+    '0003_set_request_hits.sql',
+  ]) {
+    const sql = await readFile('migrations/' + migration, 'utf8');
+    await db.batch(
+      sql
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => db.prepare(s)),
+    );
+  }
   const tokens = {};
   for (const id of ['user_host', 'user_other'])
     tokens[id] = await new SignJWT({ sid: 'sess_test', azp: 'https://karta.test', sts: 'active' })

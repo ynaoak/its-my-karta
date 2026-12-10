@@ -1,0 +1,25 @@
+# Static assets served directly (paths outside assets.run_worker_first), including 404.html for
+# unknown paths. HTML pages handled by the Worker get their own, fuller CSP in src/seo.ts.
+# Rules apply in file order; "! Name" detaches a header an earlier rule added.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+
+# Worker scripts take the CSP of their own response: the TTS worker runs WASM and starts workers.
+/tts-worker.js
+  ! Content-Security-Policy
+
+/vendor/*
+  ! Content-Security-Policy
+
+# Icons and social images are not fingerprinted: cache for a day. HTML, JS and CSS keep the
+# default revalidation (max-age=0, must-revalidate).
+/*.png
+  Cache-Control: public, max-age=86400
+
+/*.svg
+  Cache-Control: public, max-age=86400
+
+/site.webmanifest
+  Cache-Control: public, max-age=86400

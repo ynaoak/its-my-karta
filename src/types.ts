@@ -8,6 +8,7 @@ export interface Env {
   CLERK_AUTHORIZED_PARTIES?: string;
   VOICEVOX_ENGINE_URL?: string;
   VOICEVOX_API_KEY?: string;
+  RATE_SALT?: string;
 }
 export interface Card {
   id: string;
@@ -35,10 +36,16 @@ export class HttpError extends Error {
     super(message);
   }
 }
-export function json(value: unknown, status = 200) {
+// no-store by default (tickets, decks, personal data). Public, user-independent JSON such as
+// /api/config passes 'no-cache' so the page stays eligible for the back/forward cache.
+export function json(value: unknown, status = 200, cache: 'no-store' | 'no-cache' = 'no-store') {
   return Response.json(value, {
     status,
-    headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    headers: {
+      'Cache-Control': cache,
+      'X-Robots-Tag': 'noindex, nofollow',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
 export function assert(value: unknown, message: string, status = 400): asserts value {
@@ -82,12 +89,12 @@ export function cards(value: unknown, min = 0): Card[] {
 }
 export function rules(v: any): Rules {
   assert(v && ['all', 'time', 'target'].includes(v.mode), '勝利条件が不正です');
-  for (const [key, min, max] of [
-    ['memorizeSeconds', 0, 1800],
-    ['durationSeconds', 10, 3600],
-    ['target', 1, 46],
+  for (const [key, min, max, message] of [
+    ['memorizeSeconds', 0, 1800, '覚える時間は0〜30分にしてください'],
+    ['durationSeconds', 10, 3600, '対戦時間は10秒〜60分にしてください'],
+    ['target', 1, 46, '目標の枚数は1〜46枚にしてください'],
   ] as const) {
-    assert(Number.isInteger(v[key]) && v[key] >= min && v[key] <= max, `${key}が範囲外です`);
+    assert(Number.isInteger(v[key]) && v[key] >= min && v[key] <= max, message);
   }
   return {
     mode: v.mode,
@@ -96,9 +103,9 @@ export function rules(v: any): Rules {
     target: v.target,
   };
 }
-export async function body(req: Request, max = 100_000): Promise<any> {
+export async function body(req: Request, max = 100_000, tooLarge?: string): Promise<any> {
   assert(req.headers.get('content-type')?.startsWith('application/json'), 'JSONが必要です', 415);
-  const bytes = await readLimited(req, max);
+  const bytes = await readLimited(req, max, tooLarge);
   try {
     return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
@@ -108,6 +115,7 @@ export async function body(req: Request, max = 100_000): Promise<any> {
 export async function readLimited(
   req: { body: ReadableStream<Uint8Array> | null },
   max: number,
+  tooLarge = 'ファイルが大きすぎます',
 ): Promise<Uint8Array> {
   const r = req.body?.getReader();
   assert(r, '本文が必要です');
@@ -119,7 +127,7 @@ export async function readLimited(
     size += x.value.length;
     if (size > max) {
       await r.cancel();
-      throw new HttpError(413, 'ファイルが大きすぎます');
+      throw new HttpError(413, tooLarge);
     }
     chunks.push(x.value);
   }

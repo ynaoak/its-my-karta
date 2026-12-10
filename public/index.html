@@ -7,7 +7,7 @@
     <title>VTuberのオリジナルかるた作成・オンライン対戦｜わたしのかるた</title>
     <meta
       name="description"
-      content="VTuberの名言やいつもの挨拶を、50音のオリジナルかるたに。好きな画像と録音音声で札をつくり、招待URLからリスナーと最大12人でオンライン対戦。推し活や参加型配信の企画に使えるブラウザゲームです。"
+      content="VTuberの名言やいつもの挨拶を、50音のオリジナルかるたに。好きな画像と録音音声で札をつくり、招待URLからリスナーと最大12人でオンライン対戦。印刷して紙のかるたとしても遊べます。推し活や参加型配信の企画に。"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://yondetotte.oshi-katsu.com/" />
@@ -32,7 +32,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="わたしのかるた — 配信の名言を、かるたに。VTuberの参加型配信のための札づくり"
+      content="わたしのかるた｜配信の名言を、かるたに。VTuberの参加型配信のための札づくり"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta
@@ -48,9 +48,16 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="stylesheet"
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+      data-font-swap
     />
+    <noscript
+      ><link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+    /></noscript>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -71,7 +78,7 @@
             "applicationCategory": "GameApplication",
             "operatingSystem": "Web",
             "browserRequirements": "JavaScript対応のブラウザが必要です",
-            "description": "VTuberの名言や挨拶、画像・録音音声で50音のオリジナルかるたを作成し、招待URLからリスナーと最大12人で対戦できるブラウザゲームです。",
+            "description": "VTuberの名言や挨拶、画像・録音音声で50音のオリジナルかるたを作成し、招待URLからリスナーと最大12人で対戦できるブラウザゲームです。札の印刷と、スマホが読み上げる読み上げ係モードで紙のかるたとしても遊べます。",
             "image": "https://yondetotte.oshi-katsu.com/og-image.png",
             "isPartOf": { "@id": "https://yondetotte.oshi-katsu.com/#website" }
           }
@@ -79,10 +86,17 @@
       }
     </script>
     <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/font-swap.js"></script>
   </head>
   <body>
+    <a class="skip-link" href="#main">本文へ移動</a>
+    <noscript
+      ><p class="noscript-banner">
+        このページはJavaScriptを使います。印刷シートや対戦にはJavaScriptを有効にしてください。
+      </p></noscript
+    >
     <header>
-      <a class="brand" href="/" aria-label="わたしのかるた ホーム"
+      <a class="brand" href="/"
         ><img
           class="brand-mark"
           src="/favicon.svg"
@@ -91,17 +105,19 @@
           alt=""
         />わたしのかるた<small>配信かるた制作室</small></a
       >
-      <div id="auth">
-        <span id="auth-status">ログイン設定を確認中…</span
-        ><button id="login" hidden>ログイン</button
-        ><button id="logout" hidden class="quiet">ログアウト</button>
+      <div class="header-end">
+        <a class="header-link" href="/set/">紙のセット（事前登録）</a>
+        <div id="auth">
+          <span id="auth-status"></span><button id="login" hidden>ログイン</button
+          ><button id="logout" hidden class="quiet">ログアウト</button>
+        </div>
       </div>
     </header>
-    <main>
+    <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <p class="hero-kicker">VTuberの参加型配信に。</p>
-          <h1 id="hero-title">配信の名言を、<br />かるたに。</h1>
+          <h1 id="hero-title">配信の名言を<br />かるたに。</h1>
           <p class="hero-description">
             いつもの挨拶、忘れられないひと言。<br />画像と自分の声を添えて、リスナーと遊ぶ札をつくれます。
           </p>
@@ -113,6 +129,8 @@
             <li>参加者はログイン不要</li>
             <li>1対戦12人まで</li>
             <li>最大46枚</li>
+            <li>家族や教室のかるたにも</li>
+            <li><a href="#paper">印刷して紙でも遊べる</a></li>
           </ul>
         </div>
         <figure class="hero-art">
@@ -132,15 +150,30 @@
           </div>
         </figure>
       </section>
-      <nav class="tabs" aria-label="画面切り替え">
-        <button id="editor-tab" aria-selected="true">
+      <nav class="tabs" role="tablist" aria-label="画面切り替え">
+        <button
+          id="editor-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="editor-screen"
+          tabindex="0"
+        >
           <span class="tab-number">1</span> <strong>札をつくる</strong></button
-        ><button id="play-tab" aria-selected="false">
-          <span class="tab-number">2</span> <strong>対戦する・参加する</strong>
+        ><button
+          id="play-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="play-screen"
+          tabindex="-1"
+        >
+          <span class="tab-number">2</span> <strong>対戦・紙で遊ぶ</strong>
         </button>
       </nav>
-      <p id="notice" role="status" aria-live="polite"></p>
-      <div id="editor-screen">
+      <div id="notice" role="status" aria-live="polite">
+        <span id="notice-text"></span
+        ><button id="notice-close" type="button" class="quiet" hidden>閉じる</button>
+      </div>
+      <div id="editor-screen" role="tabpanel" aria-labelledby="editor-tab">
         <section class="section-head">
           <div>
             <h2>札をつくる</h2>
@@ -217,14 +250,18 @@
                 >音声のクレジット<input
                   id="audio-credit"
                   maxlength="500"
-                  placeholder="使用音声の指定クレジット" /></label
-              ><label
-                >VOICEVOX（管理者設定時のみ）<select id="voicevox">
-                  <option value="">音声を選択</option>
-                </select></label
-              ><button id="generate-voicevox" class="quiet">VOICEVOXで生成して紐づける</button>
-              <p id="voice-terms" class="muted"></p>
-              <button id="generate-local" class="quiet">ブラウザ内WASMで生成する</button
+                  placeholder="使用音声の指定クレジット"
+              /></label>
+              <div id="voicevox-box" hidden>
+                <label
+                  >VOICEVOXの声で読み上げ音声をつくる<select id="voicevox">
+                    <option value="">音声を選択</option>
+                  </select></label
+                ><button id="generate-voicevox" class="quiet">この声で生成して紐づける</button>
+                <p id="voice-terms" class="muted"></p>
+              </div>
+              <button id="generate-local" class="quiet" hidden>
+                この端末で読み上げ音声をつくる</button
               ><button id="cancel-local" class="quiet" hidden>生成を中止</button>
               <p id="local-status" class="muted"></p>
             </details>
@@ -254,13 +291,16 @@
             ><button id="new-deck" class="quiet">新しくつくる</button
             ><button id="refresh-cloud" class="quiet">一覧を更新</button>
           </div>
+          <div class="inline">
+            <button id="print-open" class="quiet">印刷シートを開く</button>
+          </div>
           <p id="active-deck" class="muted">未保存のかるた</p>
           <div id="cloud-list"></div>
           <button id="more-cloud" class="quiet" hidden>さらに読み込む</button>
           <div class="inline import-row">
-            <button id="export" class="quiet">JSONを書き出す</button
+            <button id="export" class="quiet">ファイルに書き出す（バックアップ）</button
             ><label class="file-button quiet"
-              >JSONを読み込む<input
+              >ファイルから読み込む<input
                 id="import"
                 type="file"
                 accept="application/json,.json"
@@ -269,22 +309,28 @@
           </div>
         </section>
       </div>
-      <div id="play-screen" hidden>
+      <div id="play-screen" role="tabpanel" aria-labelledby="play-tab" hidden>
         <div class="play-setup">
           <section class="panel">
-            <h2>対戦の準備</h2>
-            <p class="muted">編集中のかるたから対戦を作成します。参加する人はログイン不要です。</p>
+            <h2 id="setup-title">対戦の準備</h2>
+            <p class="muted create-only">
+              編集中のかるたから対戦を作成します。参加する人はログイン不要です。
+            </p>
             <label
-              >名前<input id="player-name" maxlength="20" placeholder="配信者名・リスナー名"
+              >名前<input
+                id="player-name"
+                maxlength="20"
+                placeholder="ニックネーム"
+                enterkeyhint="go"
             /></label>
-            <div class="form-grid">
+            <div class="form-grid create-only">
               <label
                 >覚える時間（分）<input
                   id="memorize"
                   type="number"
                   min="0"
                   max="30"
-                  step="0.25"
+                  step="any"
                   value="1" /></label
               ><label
                 >勝利条件<select id="mode">
@@ -298,7 +344,7 @@
                   type="number"
                   min="0.17"
                   max="60"
-                  step="0.5"
+                  step="any"
                   value="5" /></label
               ><label
                 >目標の枚数<input id="target" type="number" min="1" max="46" value="3" /></label
@@ -309,10 +355,13 @@
                 </select></label
               >
             </div>
-            <button id="create-room" class="primary full">招待URLをつくって参加</button>
-            <hr />
-            <label
-              >招待URL または対戦ID<input id="room-url" placeholder="届いたURLを貼り付け" /></label
+            <button id="create-room" class="primary full create-only">招待URLをつくって参加</button>
+            <hr class="create-only" />
+            <label class="create-only"
+              >招待URL または対戦ID<input
+                id="room-url"
+                placeholder="届いたURLを貼り付け"
+                enterkeyhint="go" /></label
             ><button id="join-room" class="quiet full">対戦に参加する</button>
           </section>
           <aside class="panel guide">
@@ -322,60 +371,143 @@
               <li>札をつくって、招待URLを送る。</li>
               <li>みんなが集まったら主催者がスタート。</li>
               <li>最初の時間で、札の場所を覚える。</li>
-              <li>ことばを聞いたら、札をいち早くタップ！</li>
+              <li>ことばを聞いたら、札をいち早くタップ。</li>
+              <li>
+                配信するときは「配信画面にする」で画面共有向けの表示に切り替えられます（Escで戻ります）。
+              </li>
             </ol>
             <p class="muted">
               先着判定はサーバー到着順です。通信環境により差が出ることがあります。最大12人まで参加できます。
             </p>
           </aside>
         </div>
+        <section id="table-play" class="panel" aria-labelledby="table-play-title">
+          <h2 id="table-play-title" tabindex="-1">紙の札で遊ぶ（読み上げ係モード）</h2>
+          <p class="muted">
+            印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
+          </p>
+          <div class="inline">
+            <button id="table-resume" class="primary" hidden>続きから読む</button
+            ><button id="table-start" class="primary">読み上げをはじめる</button
+            ><button id="table-print" class="quiet">印刷シートを開く</button>
+          </div>
+          <p id="table-status" class="table-status" role="status"></p>
+          <div id="table-empty" class="inline" hidden>
+            <button id="table-demo" class="primary">おためしの札を5枚つくる</button
+            ><button id="table-to-editor" class="quiet">札づくり画面へ</button>
+          </div>
+          <div id="table-reader" hidden>
+            <p id="table-announce" class="visually-hidden" role="status" aria-live="polite"></p>
+            <div class="prompt" aria-live="off">
+              <span id="table-progress"></span>
+              <b id="table-kana" class="table-kana"></b>
+              <p id="table-text"></p>
+              <small id="table-credit"></small>
+            </div>
+            <div class="inline table-controls">
+              <button id="table-next" class="primary">次の札</button
+              ><button id="table-prev" class="quiet">前の札</button
+              ><button id="table-replay" class="quiet">もう一度聞く</button
+              ><button id="table-restart" class="primary" hidden>もう一度はじめる</button
+              ><button id="table-stop" class="quiet">やめる</button>
+            </div>
+            <details class="table-settings">
+              <summary>読み上げの設定</summary>
+              <div class="inline">
+                <label class="small-label"
+                  >読み上げ<select id="table-voice">
+                    <option value="">端末の標準音声</option>
+                  </select></label
+                ><label class="small-label"
+                  >速さ<select id="table-rate">
+                    <option value="0.85">ゆっくり</option>
+                    <option value="1" selected>ふつう</option>
+                    <option value="1.2">はやめ</option>
+                  </select></label
+                ><label class="check-label"
+                  ><input id="table-show" type="checkbox" checked />ことばを画面に表示する</label
+                >
+              </div>
+            </details>
+          </div>
+        </section>
         <section id="game" class="panel" hidden>
-          <div class="section-head">
+          <div class="section-head game-head">
             <div>
               <p id="game-phase" class="eyebrow">待機中</p>
-              <h2 id="game-title">みんなを待っています</h2>
+              <h2 id="game-title" tabindex="-1">みんなを待っています</h2>
             </div>
             <span id="timer" class="pill"></span>
           </div>
           <div id="invite-row" class="inline">
-            <input id="invite" readonly aria-label="招待URL" /><button
-              id="copy-invite"
-              class="quiet"
-            >
-              コピー
+            <input id="invite" readonly aria-label="招待URL" /><span
+              id="invite-mask"
+              class="invite-mask"
+              >招待URLは「コピー」で共有できます</span
+            ><button id="copy-invite" class="quiet">コピー</button
+            ><button id="reveal-invite" class="quiet invite-reveal" aria-pressed="false">
+              URLを表示
             </button>
           </div>
-          <div class="inline">
-            <button id="start-game" class="primary" hidden>対戦スタート</button
+          <div class="inline game-controls">
+            <span class="stream-brand" aria-hidden="true">わたしのかるた</span
+            ><button id="start-game" class="primary" hidden>対戦スタート</button
             ><button id="end-game" class="quiet danger" hidden>対戦を終了</button
-            ><button id="enable-sound" class="quiet">音声を有効にする</button
-            ><label class="small-label"
-              >読み上げ<select id="speech-voice">
-                <option value="">端末の標準音声</option>
-              </select></label
-            ><label class="small-label"
-              >速さ<select id="speech-rate">
-                <option value="0.85">ゆっくり</option>
-                <option value="1" selected>ふつう</option>
-                <option value="1.2">はやめ</option>
-              </select></label
-            >
+            ><button id="enable-sound" class="quiet">音声を有効にする</button>
+            <details id="game-settings" class="game-settings">
+              <summary>読み上げの設定</summary>
+              <div class="inline">
+                <label class="small-label"
+                  >読み上げ<select id="speech-voice">
+                    <option value="">端末の標準音声</option>
+                  </select></label
+                ><label class="small-label"
+                  >速さ<select id="speech-rate">
+                    <option value="0.85">ゆっくり</option>
+                    <option value="1" selected>ふつう</option>
+                    <option value="1.2">はやめ</option>
+                  </select></label
+                >
+              </div>
+            </details>
+            <button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button
+            ><a id="leave-room" class="button-link quiet" href="/" hidden>トップへ戻る</a>
           </div>
           <div id="players" class="players"></div>
-          <div class="prompt" aria-live="polite">
-            <span id="prompt-label">招待URLを共有しよう</span>
-            <p id="prompt-text">みんなの準備ができたらスタート</p>
-            <button id="replay" class="quiet" hidden>もう一度聞く</button
-            ><small id="prompt-credit"></small>
+          <div class="prompt yomi">
+            <div id="yomi-flip" class="yomi-flip">
+              <div class="yomi-face yomi-front" aria-live="polite">
+                <span id="prompt-label">招待URLを共有しよう</span>
+                <p id="prompt-text">みんなの準備ができたらスタート</p>
+                <small id="prompt-credit"></small>
+                <div id="card-timeout" class="card-timeout" hidden>
+                  <span class="card-timeout-bar"></span><span id="card-timeout-text"></span>
+                </div>
+              </div>
+              <div class="yomi-face yomi-back" aria-hidden="true">
+                <span class="yomi-mark">読</span>
+                <b id="yomi-count" class="yomi-count"></b>
+                <span id="yomi-back-label">みんなの準備ができたらスタート</span>
+              </div>
+            </div>
+            <button id="replay" class="quiet" hidden>もう一度聞く</button>
           </div>
-          <div id="board" class="board"></div>
           <p id="game-message" role="status"></p>
+          <p id="conn-note" class="lock-note" hidden>
+            接続が切れています。つながると札をとれるようになります
+          </p>
+          <p id="lock-note" class="lock-note" aria-hidden="true" hidden>
+            お手つき中：次の読み札まで札はとれません
+          </p>
+          <div id="board" class="board"></div>
           <div id="results" hidden></div>
+          <p id="take-live" class="visually-hidden" aria-live="polite"></p>
+          <div id="take-toast" class="take-toast" aria-hidden="true" hidden></div>
         </section>
       </div>
       <section id="about" class="site-guide" aria-labelledby="about-title">
         <p class="eyebrow">配信での使い方</p>
-        <h2 id="about-title">リスナーに伝わるひと言を、札にする。</h2>
+        <h2 id="about-title">リスナーに伝わるひと言を<br />札にする</h2>
         <p>
           「わたしのかるた」は、VTuberとリスナーの「好き」を持ち寄って遊べるブラウザゲームです。配信で生まれた名言、いつもの挨拶、お気に入りの絵や録音ボイスを50音の札に。招待URLを配って、参加型配信やファン同士の交流で楽しめます。
         </p>
@@ -400,6 +532,18 @@
           </li>
         </ol>
       </section>
+      <section id="paper" class="site-guide" aria-labelledby="paper-title">
+        <p class="eyebrow">紙のかるたにする</p>
+        <h2 id="paper-title">つくった札を印刷して<br />机を囲んで遊ぶ</h2>
+        <p>
+          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台を読み上げ係にする「読み上げ係モード」で、録音した声で札を読み上げます。声がない札は端末の音声が代わりに読むので、全部の札を録音する必要はありません。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
+        </p>
+        <p>家族や教室、イベント用のかるたも同じ手順でつくれます。</p>
+        <p class="paper-links">
+          <a class="button-link primary" href="/#table-play">読み上げ係モードを開く</a
+          ><a class="button-link quiet" href="/set/">物理かるたセットの事前登録</a>
+        </p>
+      </section>
       <section id="faq" class="site-faq" aria-labelledby="faq-title">
         <h2 id="faq-title">よくある質問</h2>
         <details>
@@ -411,7 +555,13 @@
         <details>
           <summary>何人まで一緒に遊べますか？</summary>
           <p>
-            1つの対戦に最大12人まで参加できます。全員が参加したら主催者がスタートしてください。対戦開始後の途中参加や再接続には対応していません。
+            1つの対戦に最大12人まで参加できます。全員が参加したら主催者がスタートしてください。対戦中に再読み込みしたり接続が切れたりしても、同じブラウザのタブなら同じ参加者として自動でつなぎ直します。スタート後に新しい参加者として入ることはできません。
+          </p>
+        </details>
+        <details>
+          <summary>お手つきするとどうなる？</summary>
+          <p>
+            違う札をとると、次の読み札までその人は札をとれません。全員がお手つきになった札は飛ばして次へ進みます。30秒だれも札をとらないときも、その札を飛ばして次へ進みます。
           </p>
         </details>
         <details>
@@ -427,9 +577,24 @@
           </p>
         </details>
         <details>
+          <summary>紙のかるたとして遊べますか？</summary>
+          <p>
+            札づくり画面の「印刷シートを開く」から印刷できます。スマホを読み上げ係にすると、録音した声で札をランダムに読み上げます。印刷・裁断済みの札を箱でお届けするセットは、<a
+              href="/set/"
+              >物理かるたセットのページ</a
+            >で事前登録を受け付けています。
+          </p>
+        </details>
+        <details>
+          <summary>配信で画面共有するときのおすすめの表示は？</summary>
+          <p>
+            パソコンで対戦に入り、「配信画面にする」を押すと全画面の配信向け表示になります。大きな読み札と順位表、札をとった人の名前が並ぶ、16:9の画面共有や配信ソフトのウィンドウキャプチャ向けの画面です。Escキーか「通常画面に戻る」で元の表示に戻せます。
+          </p>
+        </details>
+        <details>
           <summary>対戦が終わると、つくったかるたも消えますか？</summary>
           <p>
-            終了・期限切れで対戦データと招待URLは無効になりますが、クラウドに保存した編集用かるたは残ります。あとから読み込んで編集し、新しい対戦URLを作成できます。
+            終了・期限切れで招待URLは使えなくなり、対戦の結果（名前と枚数）も10分後に削除されます。クラウドに保存した編集用かるたは残るので、あとから読み込んで編集し、新しい対戦URLをつくれます。
           </p>
         </details>
       </section>
@@ -437,8 +602,23 @@
     <footer>
       <img class="brand-mark" src="/favicon.svg" width="48" height="48" alt="" />
       <p>わたしのかるた <small>配信者とリスナーの、かるた制作室。</small></p>
-      <nav aria-label="サイト案内"><a href="#about">遊び方</a><a href="#faq">よくある質問</a></nav>
+      <nav aria-label="サイト案内">
+        <a href="#about">遊び方</a><a href="#faq">よくある質問</a
+        ><a href="/set/">物理かるたセット</a>
+      </nav>
     </footer>
+    <section id="print-sheet" role="dialog" aria-modal="true" aria-labelledby="print-title" hidden>
+      <h2 id="print-title" class="visually-hidden">印刷シート</h2>
+      <div class="print-bar">
+        <button id="print-go" class="primary">印刷する</button
+        ><button id="print-close" class="quiet">閉じる</button>
+      </div>
+      <p class="print-hint">
+        印刷の倍率は100％にしてください。厚めの紙（はがき用紙など）がおすすめです。
+      </p>
+      <p id="print-notice" role="status"></p>
+      <div id="print-body"></div>
+    </section>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

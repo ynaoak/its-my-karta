@@ -120,18 +120,38 @@ try {
     });
     assert.equal(r.status, 101);
     const m = monitor(r.webSocket);
+    m.id = t.playerId;
+    m.resume = t.resume;
     await m.wait((e) => e.type === 'state');
     return m;
   }
+  // After the end only a results snapshot is left (names + scores), deleted by an alarm.
   async function gone(id) {
-    assert.deepEqual(await inspect(id), { entries: [], alarm: null });
-    assert.equal(
-      (await api(`/api/rooms/${id}/join`, { method: 'POST', user: null, data: { name: '後から' } }))
-        .status,
-      410,
-    );
+    const left = await inspect(id);
+    assert.deepEqual(left.entries, ['final']);
+    assert.ok(left.alarm > Date.now() + 9 * 60_000 && left.alarm <= Date.now() + 10 * 60_000);
+    const late = await api(`/api/rooms/${id}/join`, {
+      method: 'POST',
+      user: null,
+      data: { name: '後から' },
+    });
+    assert.equal(late.status, 410);
+    const { final } = await late.json();
+    assert.equal(final.phase, 'ended');
+    for (const p of final.players)
+      assert.deepEqual(Object.keys(p).sort(), ['host', 'id', 'name', 'score']);
     assert.ok((await json('/api/decks/' + d.id)).cards.length);
     ok();
+    return final;
+  }
+  async function purged(id) {
+    await ns.get(ns.idFromString(id)).fetch('https://room/__finalExpire');
+    for (let i = 0; i < 50 && (await inspect(id)).entries.length; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await inspect(id), { entries: [], alarm: null });
+    const status = await api(`/api/rooms/${id}/status`, { user: null });
+    assert.equal(status.status, 410);
+    assert.equal((await status.json()).final, undefined);
   }
   const r = await room();
   const host = await join(r.id, 'user_host', '主催者'),
@@ -141,6 +161,7 @@ try {
   host.ws.send(JSON.stringify({ type: 'start' }));
   let state = await host.wait((e) => e.phase === 'play' && e.prompt);
   assert.equal(state.prompt.id, undefined);
+  assert.equal(state.lastTake, null);
   const current = cards.find((c) => c.text === state.prompt.text).kana;
   for (const m of [host, guest])
     m.ws.send(JSON.stringify({ type: 'tap', card: current, round: state.round }));
@@ -148,6 +169,14 @@ try {
   assert.equal(
     one.players.reduce((s, p) => s + p.score, 0),
     1,
+  );
+  assert.equal(one.lastTake.card, current);
+  assert.ok([host.id, guest.id].includes(one.lastTake.player));
+  assert.equal(one.lastTake.round, state.round);
+  assert.equal(one.players.find((p) => p.id === one.lastTake.player)?.score, 1);
+  assert.equal(
+    (await guest.wait((e) => e.type === 'state' && e.taken?.length === 1)).lastTake.player,
+    one.lastTake.player,
   );
   ok();
   state = await host.wait((e) => e.phase === 'play' && e.round === 2 && e.prompt);
@@ -163,7 +192,17 @@ try {
     final.players.reduce((s, p) => s + p.score, 0),
     2,
   );
-  await gone(r.id);
+  const firstFinal = await gone(r.id);
+  assert.equal(firstFinal.reason, 'all');
+  assert.equal(
+    firstFinal.players.reduce((n, p) => n + p.score, 0),
+    2,
+  );
+  assert.equal(firstFinal.taken.length, 2);
+  const finalStatus = await api(`/api/rooms/${r.id}/status`, { user: null });
+  assert.equal(finalStatus.status, 410);
+  assert.deepEqual((await finalStatus.json()).final, firstFinal);
+  await purged(r.id);
   const t = await room('target');
   const h = await join(t.id, 'user_host', '先取');
   h.ws.send(JSON.stringify({ type: 'start' }));
@@ -193,6 +232,237 @@ try {
   he.ws.send(JSON.stringify({ type: 'end' }));
   await he.wait((e) => e.phase === 'ended' && e.reason === 'host');
   await gone(end.id);
+  // Resume after a drop mid-game, and お手つき lockout for the current card.
+  const rr = await room();
+  const rh = await join(rr.id, 'user_host', '再接続'),
+    rg = await join(rr.id, null, 'お手つき');
+  assert.match(rh.resume, /^[a-f0-9]{64}$/);
+  rh.ws.send(JSON.stringify({ type: 'start' }));
+  state = await rg.wait((e) => e.phase === 'play' && e.prompt);
+  const kanaOf = (s) => cards.find((c) => c.text === s.prompt.text).kana;
+  const wrong = (s) => cards.find((c) => c.text !== s.prompt.text).kana;
+  rg.ws.send(JSON.stringify({ type: 'tap', card: wrong(state), round: state.round }));
+  const miss = await rg.wait((e) => e.type === 'miss');
+  assert.deepEqual(miss, {
+    type: 'miss',
+    message: 'お手つき。次の読み札まで札はとれません',
+    lockedOut: true,
+    round: state.round,
+  });
+  assert.equal((await rg.wait((e) => e.type === 'state' && e.lockedOut)).round, state.round);
+  const seen = await rh.wait(
+    (e) => e.type === 'state' && e.players.some((p) => p.id === rg.id && p.lockedOut),
+  );
+  assert.equal(seen.lockedOut, false);
+  await new Promise((r) => setTimeout(r, 250));
+  rg.ws.send(JSON.stringify({ type: 'tap', card: kanaOf(state), round: state.round }));
+  assert.deepEqual(await rg.wait((e) => e.type === 'error'), {
+    type: 'error',
+    message: 'お手つき中です。次の読み札まで待ってください',
+    lockedOut: true,
+  });
+  rh.ws.send(JSON.stringify({ type: 'tap', card: kanaOf(state), round: state.round }));
+  await rh.wait((e) => e.type === 'state' && e.players.find((p) => p.id === rh.id).score === 1);
+  state = await rg.wait((e) => e.type === 'state' && e.round === 2 && e.prompt);
+  assert.ok(state.players.every((p) => !p.lockedOut));
+  assert.equal(state.lockedOut, false);
+  // Everyone connected misses: the card stays on the board and the next one is read.
+  for (const m of [rh, rg])
+    m.ws.send(JSON.stringify({ type: 'tap', card: wrong(state), round: state.round }));
+  const skipped = await rg.wait((e) => e.type === 'state' && e.round === 3 && e.prompt);
+  assert.equal(skipped.taken.length, 1);
+  assert.deepEqual(
+    { ...skipped.lastSkip, at: typeof skipped.lastSkip.at },
+    { card: kanaOf(state), round: 2, reason: 'allLocked', at: 'number' },
+  );
+  // Only one card is left, so the skipped card may (and must) be read again.
+  assert.equal(kanaOf(skipped), kanaOf(state));
+  assert.ok(skipped.cardTimeoutAt > Date.now());
+  rh.ws.close();
+  await rg.wait(
+    (e) => e.type === 'state' && e.players.find((p) => p.id === rh.id)?.connected === false,
+  );
+  const resume = (data) => api(`/api/rooms/${rr.id}/resume`, { method: 'POST', user: null, data });
+  for (const bad of [
+    { playerId: rh.id, resume: 'f'.repeat(64) },
+    { playerId: rg.id, resume: rh.resume },
+    { playerId: rh.id, resume: rh.resume.slice(1) },
+    { playerId: rh.id },
+  ]) {
+    const res = await resume(bad);
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error, '再接続できません。もう一度参加してください');
+  }
+  const connect = async (ticket) => {
+    const res = await api(`/api/rooms/${rr.id}/ws?ticket=${ticket}`, {
+      user: null,
+      headers: { Upgrade: 'websocket' },
+    });
+    assert.equal(res.status, 101);
+    const m = monitor(res.webSocket);
+    return m;
+  };
+  const back = await (await resume({ playerId: rh.id, resume: rh.resume })).json();
+  assert.equal(back.playerId, rh.id);
+  const rh2 = await connect(back.ticket);
+  const resumed = await rh2.wait((e) => e.type === 'state');
+  const me = resumed.players.find((p) => p.id === rh.id);
+  assert.deepEqual([me.score, me.host, me.connected, resumed.phase], [1, true, true, 'play']);
+  // The ticket is single-use; a second resume replaces the first socket (code 4000).
+  assert.equal(
+    (
+      await api(`/api/rooms/${rr.id}/ws?ticket=${back.ticket}`, {
+        user: null,
+        headers: { Upgrade: 'websocket' },
+      })
+    ).status,
+    403,
+  );
+  const again = await (await resume({ playerId: rh.id, resume: rh.resume })).json();
+  const rh3 = await connect(again.ticket);
+  await rh3.wait((e) => e.type === 'state');
+  // The replaced socket is closed server-side (code 4000) and gets no further broadcasts.
+  const before = rh2.events.length;
+  rg.ws.send(JSON.stringify({ type: 'tap', card: wrong(skipped), round: skipped.round }));
+  const after = await rh3.wait(
+    (e) => e.type === 'state' && e.players.find((p) => p.id === rg.id)?.lockedOut,
+  );
+  assert.equal(rh2.events.length, before);
+  // The late close of the replaced socket must not mark the resumed host as disconnected.
+  assert.equal(after.players.find((p) => p.id === rh.id).connected, true);
+  rh3.ws.send(JSON.stringify({ type: 'end' }));
+  await rg.wait((e) => e.phase === 'ended' && e.reason === 'host');
+  await gone(rr.id);
+  // Resuming after the end (offline at the time): 410 with the results snapshot.
+  const late = await resume({ playerId: rh.id, resume: rh.resume });
+  assert.equal(late.status, 410);
+  const lateBody = await late.json();
+  assert.equal(lateBody.phase, 'ended');
+  assert.equal(lateBody.final.reason, 'host');
+  assert.deepEqual(
+    lateBody.final.players.find((p) => p.id === rh.id),
+    { id: rh.id, name: '再接続', score: 1, host: true },
+  );
+  // Stalls: a disconnect that leaves only locked players, and the per-card timeout, both skip
+  // the card (lastSkip) and the skipped card is not read again next.
+  const four = [
+    ...cards,
+    { kana: 'う', text: 'うみのおと', image },
+    { kana: 'え', text: 'えのぐばこ', image },
+  ];
+  const sk = await json('/api/rooms', {
+    method: 'POST',
+    data: {
+      cards: four,
+      rules: { mode: 'all', memorizeSeconds: 0, durationSeconds: 10, target: 1 },
+      ttl: 120,
+    },
+  });
+  const sh = await join(sk.id, 'user_host', '主催'),
+    s1 = await join(sk.id, null, 'ひとり'),
+    s2 = await join(sk.id, null, 'ふたり');
+  sh.ws.send(JSON.stringify({ type: 'start' }));
+  const textToKana = (t) => four.find((c) => c.text === t).kana;
+  let st = await sh.wait((e) => e.phase === 'play' && e.prompt);
+  const miss1 = four.find((c) => c.text !== st.prompt.text).kana;
+  for (const m of [sh, s1])
+    m.ws.send(JSON.stringify({ type: 'tap', card: miss1, round: st.round }));
+  await sh.wait((e) => e.type === 'state' && e.players.filter((p) => p.lockedOut).length === 2);
+  s2.ws.close();
+  const afterDrop = await sh.wait((e) => e.type === 'state' && e.lastSkip?.round === st.round);
+  assert.equal(afterDrop.lastSkip.reason, 'allLocked');
+  assert.equal(afterDrop.lastSkip.card, textToKana(st.prompt.text));
+  assert.equal(afterDrop.taken.length, 0);
+  let next = await sh.wait((e) => e.type === 'state' && e.round === st.round + 1 && e.prompt);
+  assert.notEqual(textToKana(next.prompt.text), afterDrop.lastSkip.card);
+  assert.ok(next.players.every((p) => !p.lockedOut));
+  await ns.get(ns.idFromString(sk.id)).fetch('https://room/__cardTimeout');
+  const timedOut = await sh.wait((e) => e.type === 'state' && e.lastSkip?.round === next.round);
+  assert.equal(timedOut.lastSkip.reason, 'timeout');
+  assert.equal(timedOut.lastSkip.card, textToKana(next.prompt.text));
+  assert.equal(timedOut.prompt, null);
+  assert.equal(timedOut.cardTimeoutAt, 0);
+  const third = await sh.wait((e) => e.type === 'state' && e.round === next.round + 1 && e.prompt);
+  assert.notEqual(textToKana(third.prompt.text), timedOut.lastSkip.card);
+  sh.ws.send(JSON.stringify({ type: 'end' }));
+  await s1.wait((e) => e.phase === 'ended');
+  await gone(sk.id);
+  // A guest whose socket is down when the host starts keeps the seat and can resume.
+  const seat = await room();
+  assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'lobby' });
+  const seatHost = await join(seat.id, 'user_host', '主催'),
+    seatGuest = await join(seat.id, null, 'おくれて');
+  // A join that never opened a socket is a phantom seat: dropped at the start.
+  const phantom = await json(`/api/rooms/${seat.id}/join`, {
+    method: 'POST',
+    user: null,
+    data: { name: 'まぼろし' },
+  });
+  // Heartbeat pings are answered (auto-response, no wake-up needed).
+  seatHost.ws.send('{"type":"ping"}');
+  await seatHost.wait((e) => e.type === 'pong');
+  seatGuest.ws.close();
+  await seatHost.wait(
+    (e) => e.type === 'state' && e.players.find((p) => p.id === seatGuest.id)?.connected === false,
+  );
+  seatHost.ws.send(JSON.stringify({ type: 'start' }));
+  const started = await seatHost.wait((e) => e.phase === 'play');
+  assert.equal(started.players.find((p) => p.id === seatGuest.id)?.connected, false);
+  assert.equal(
+    started.players.find((p) => p.id === phantom.playerId),
+    undefined,
+  );
+  assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'play' });
+  const seatBack = await json(`/api/rooms/${seat.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: seatGuest.id, resume: seatGuest.resume },
+  });
+  const seatWs = await api(`/api/rooms/${seat.id}/ws?ticket=${seatBack.ticket}`, {
+    user: null,
+    headers: { Upgrade: 'websocket' },
+  });
+  assert.equal(seatWs.status, 101);
+  const seatAgain = monitor(seatWs.webSocket);
+  const rejoined = await seatAgain.wait((e) => e.type === 'state');
+  assert.equal(rejoined.players.find((p) => p.id === seatGuest.id).connected, true);
+  // A seat that no longer exists after the start, and new joins: "already started" (409).
+  for (const res of [
+    await api(`/api/rooms/${seat.id}/resume`, {
+      method: 'POST',
+      user: null,
+      data: { playerId: 'gone', resume: 'a'.repeat(64) },
+    }),
+    await api(`/api/rooms/${seat.id}/join`, { method: 'POST', user: null, data: { name: '後' } }),
+  ]) {
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'この対戦はすでに始まっています');
+  }
+  seatHost.ws.send(JSON.stringify({ type: 'end' }));
+  await seatAgain.wait((e) => e.phase === 'ended');
+  await gone(seat.id);
+  // Status of a finished room (deleted) and of an ID this namespace never issued.
+  assert.equal((await api(`/api/rooms/${seat.id}/status`, { user: null })).status, 410);
+  assert.equal((await api(`/api/rooms/${'0'.repeat(64)}/status`, { user: null })).status, 404);
+  ok();
+  // A 64-hex string that is not an ID this namespace issued: 404, not 500.
+  const fake = await api(`/api/rooms/${'0'.repeat(64)}/join`, {
+    method: 'POST',
+    user: null,
+    data: { name: 'x' },
+  });
+  assert.equal(fake.status, 404);
+  assert.equal((await fake.json()).error, '招待URLを確認してください');
+  // Range errors name the setting in Japanese, not the field identifier.
+  const outOfRange = await api('/api/rooms', {
+    method: 'POST',
+    data: { cards, rules: { mode: 'time', memorizeSeconds: 0, durationSeconds: 5, target: 1 } },
+  });
+  assert.equal(outOfRange.status, 400);
+  assert.equal((await outOfRange.json()).error, '対戦時間は10秒〜60分にしてください');
+  const config = await api('/api/config', { user: null });
+  assert.equal(config.headers.get('X-Content-Type-Options'), 'nosniff');
+  ok();
   assert.equal((await json('/api/voicevox/voices', { user: null })).voices.length, 37);
   assert.equal(
     (
@@ -204,6 +474,219 @@ try {
     503,
   );
   assert.equal((await json('/api/tts/config', { user: null })).ready, false);
+  ok();
+  let ipCounter = 0;
+  const reg = (data, headers = {}) =>
+    api('/api/set-requests', {
+      method: 'POST',
+      user: null,
+      data,
+      headers: {
+        Origin: 'https://karta.test',
+        'CF-Connecting-IP': '203.0.113.' + (++ipCounter % 250),
+        ...headers,
+      },
+    });
+  const valid = {
+    email: ' Foo@Example.com ',
+    plan: 'set',
+    sets: '2-5',
+    useCase: 'family',
+    message: ' よろしく ',
+    consent: true,
+  };
+  const count = async (where = '') =>
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_requests ' + where).first()).n;
+  let sr = await reg(valid);
+  assert.equal(sr.status, 201);
+  assert.deepEqual(await sr.json(), { ok: true });
+  let row = await db.prepare('SELECT * FROM set_requests').first();
+  assert.equal(row.email, 'foo@example.com');
+  assert.equal(row.message, 'よろしく');
+  sr = await reg({ ...valid, email: 'foo@example.com', plan: 'speaker', sets: '6+', message: '' });
+  assert.equal(sr.status, 201);
+  assert.deepEqual(await sr.json(), { ok: true });
+  assert.equal(await count(), 1);
+  row = await db.prepare('SELECT * FROM set_requests').first();
+  assert.equal(row.plan, 'set');
+  assert.equal(row.sets, '2-5');
+  assert.equal(row.message, 'よろしく');
+  assert.equal((await reg({ ...valid, email: 'not-an-email' })).status, 400);
+  assert.equal((await reg({ ...valid, plan: 'x' })).status, 400);
+  assert.equal((await reg({ ...valid, message: 'あ'.repeat(501) })).status, 400);
+  assert.equal((await reg({ ...valid, consent: undefined })).status, 400);
+  assert.equal((await reg({ ...valid, consent: 'true' })).status, 400);
+  sr = await reg({ ...valid, email: 'bot@example.com', hp_field: 'http://spam.example' });
+  assert.equal(sr.status, 201);
+  assert.equal(await count("WHERE email = 'bot@example.com'"), 0);
+  sr = await reg({ ...valid, email: 'evil@example.com' }, { Origin: 'https://evil.example' });
+  assert.equal(sr.status, 403);
+  assert.equal(await count("WHERE email = 'evil@example.com'"), 0);
+  sr = await api('/api/set-requests', { method: 'POST', user: null, data: valid });
+  assert.equal(sr.status, 403);
+  assert.equal((await api('/api/set-requests', { user: null })).status, 405);
+  const limited = { 'CF-Connecting-IP': '198.51.100.7' };
+  for (let i = 0; i < 5; i++)
+    assert.equal((await reg({ ...valid, email: `rate${i}@example.com` }, limited)).status, 201);
+  sr = await reg({ ...valid, email: 'rate5@example.com' }, limited);
+  assert.equal(sr.status, 429);
+  assert.ok((await sr.json()).error);
+  assert.equal(sr.headers.get('Retry-After'), '600');
+  assert.equal(await count("WHERE email = 'rate5@example.com'"), 0);
+  assert.equal((await reg({ ...valid, hp_field: 'x' }, limited)).status, 429);
+  assert.equal((await reg({ ...valid, email: 'other-ip@example.com' })).status, 201);
+  const typo = { 'CF-Connecting-IP': '198.51.100.8' };
+  for (let i = 0; i < 6; i++)
+    assert.equal((await reg({ ...valid, email: 'bad-email' }, typo)).status, 400);
+  assert.equal((await reg({ ...valid, email: 'after-typos@example.com' }, typo)).status, 201);
+  const hits = (await db.prepare('SELECT key FROM set_request_hits').all()).results;
+  assert.ok(hits.length >= 7);
+  assert.ok(hits.every((h) => /^[a-f0-9]{64}$/.test(h.key)));
+  ok();
+  const sched = await (await mf.getWorker()).scheduled({ cron: '17 * * * *' });
+  assert.equal(sched.outcome, 'ok');
+  assert.equal(
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n,
+    hits.length,
+  );
+  await db
+    .prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)')
+    .bind('old', Date.now() - 25 * 3600_000)
+    .run();
+  assert.equal((await (await mf.getWorker()).scheduled({ cron: '17 * * * *' })).outcome, 'ok');
+  assert.equal(
+    (await db.prepare("SELECT COUNT(*) AS n FROM set_request_hits WHERE key = 'old'").first()).n,
+    0,
+  );
+  assert.equal(
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n,
+    hits.length,
+  );
+  // No-JS form post: urlencoded body. Success: 303 to /set/?registered=1. Errors: the /set/ page
+  // re-rendered with the message at the top of the form and the submitted values filled in.
+  const formReg = (fields, headers = {}) =>
+    mf.dispatchFetch('https://karta.test/api/set-requests', {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams(fields).toString(),
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: 'https://karta.test',
+        'CF-Connecting-IP': '203.0.113.' + (++ipCounter % 250),
+        ...headers,
+      },
+    });
+  const formValid = {
+    email: 'Form@Example.com',
+    plan: 'speaker',
+    sets: '6+',
+    useCase: 'school',
+    message: ' フォームから ',
+    consent: 'on',
+    hp_field: '',
+  };
+  const location = (r) => {
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('Cache-Control'), 'no-store');
+    return r.headers.get('Location');
+  };
+  sr = await formReg(formValid);
+  assert.equal(location(sr), 'https://karta.test/set/?registered=1#register');
+  row = await db.prepare("SELECT * FROM set_requests WHERE email = 'form@example.com'").first();
+  assert.equal(row.plan, 'speaker');
+  assert.equal(row.use_case, 'school');
+  assert.equal(row.message, 'フォームから');
+  const errorPage = async (r, status, message) => {
+    assert.equal(r.status, status);
+    assert.match(r.headers.get('Content-Type'), /text\/html/);
+    assert.equal(r.headers.get('Cache-Control'), 'no-store');
+    assert.match(r.headers.get('X-Robots-Tag'), /noindex/);
+    assert.match(r.headers.get('Content-Security-Policy'), /default-src 'self'/);
+    const html = await r.text();
+    assert.match(html, /name="robots" content="noindex, nofollow"/);
+    const box = html.match(/<p class="set-message set-error" id="set-error"[^>]*>([^<]*)<\/p>/);
+    assert.ok(box, 'alert box at the top of the form');
+    assert.match(box[0], /autofocus/);
+    assert.equal(box[1], message);
+    assert.ok(html.indexOf('id="set-error"') < html.indexOf('id="set-email"'));
+    return html;
+  };
+  let html = await errorPage(
+    await formReg({
+      ...formValid,
+      email: 'form-bad"><script>x</script>',
+      message: '<b>こんにちは</b>',
+    }),
+    400,
+    'メールアドレスの形式が正しくありません。入力し直してください。',
+  );
+  // The quote is escaped, so the value stays inside the attribute (<, > are harmless there).
+  assert.ok(html.includes('value="form-bad&quot;><script>x</script>"'));
+  assert.equal(html.split('<script>x</script>').length, 2);
+  assert.match(html, /aria-invalid="true"/);
+  assert.match(html, /&lt;b&gt;こんにちは&lt;\/b&gt;<\/textarea>/);
+  assert.match(html, /value="speaker" checked/);
+  assert.ok(!/value="undecided"\s+checked/.test(html));
+  assert.match(html, /<option value="6\+" selected/);
+  assert.match(html, /<option value="school" selected/);
+  assert.match(html, /name="consent" required checked/);
+  const { consent: _omit, ...noConsent } = formValid;
+  html = await errorPage(
+    await formReg({ ...noConsent, email: 'form-noconsent@example.com' }),
+    400,
+    '「お預かりする情報」への同意が必要です。',
+  );
+  assert.match(html, /value="form-noconsent@example.com"/);
+  assert.ok(!/name="consent" required checked/.test(html));
+  await errorPage(
+    await formReg({ ...formValid, email: 'form-plan@example.com', plan: 'x' }),
+    400,
+    '入力内容を確認して、もう一度送信してください。',
+  );
+  html = await errorPage(
+    await formReg({ ...formValid, email: 'form-long@example.com', message: 'あ'.repeat(501) }),
+    400,
+    'ひと言は500文字までにしてください。',
+  );
+  assert.ok(html.includes('あ'.repeat(500) + '</textarea>'));
+  html = await errorPage(
+    await formReg({ ...formValid, email: 'form-big@example.com', message: 'あ'.repeat(5000) }),
+    413,
+    '送信内容が大きすぎます。ひと言を短くしてください。',
+  );
+  assert.match(html, /value="form-big@example.com"/);
+  assert.equal(await count("WHERE email LIKE 'form-%'"), 0);
+  // A full 500-character Japanese message fits the urlencoded limit.
+  sr = await formReg({ ...formValid, email: 'form-max@example.com', message: 'あ'.repeat(500) });
+  assert.equal(location(sr), 'https://karta.test/set/?registered=1#register');
+  assert.equal(await count("WHERE email = 'form-max@example.com'"), 1);
+  sr = await formReg({ ...formValid, email: 'form-bot@example.com', hp_field: 'spam' });
+  assert.equal(location(sr), 'https://karta.test/set/?registered=1#register');
+  assert.equal(await count("WHERE email = 'form-bot@example.com'"), 0);
+  sr = await formReg(
+    { ...formValid, email: 'form-evil@example.com' },
+    { Origin: 'https://evil.example' },
+  );
+  assert.equal(sr.status, 403);
+  assert.equal(await count("WHERE email = 'form-evil@example.com'"), 0);
+  const formLimited = { 'CF-Connecting-IP': '198.51.100.9' };
+  for (let i = 0; i < 5; i++)
+    location(await formReg({ ...formValid, email: `form-rate${i}@example.com` }, formLimited));
+  sr = await formReg({ ...formValid, email: 'form-rate5@example.com' }, formLimited);
+  assert.equal(sr.headers.get('Retry-After'), '600');
+  await errorPage(
+    sr,
+    429,
+    '短い時間に送信が続いたため受け付けを止めています。10分ほどおいてもう一度お試しください。',
+  );
+  assert.equal(await count("WHERE email = 'form-rate5@example.com'"), 0);
+  assert.equal(
+    (await reg({ ...valid, email: 'json-after-form@example.com' }, formLimited)).status,
+    429,
+  );
+  const big = await reg({ ...valid, message: 'あ'.repeat(5000) });
+  assert.equal(big.status, 413);
+  assert.equal((await big.json()).error, '送信内容が大きすぎます');
   ok();
   console.log(
     `PASS ${checks} integration groups: real D1, R2, Clerk JWT verification, concurrent capture, all/time/target/host/expiry deletion`,

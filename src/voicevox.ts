@@ -22,7 +22,7 @@ async function call(env: Env, path: string, init: RequestInit = {}) {
 }
 export async function voicevox(req: Request, env: Env) {
   if (new URL(req.url).pathname === '/api/voicevox/voices' && req.method === 'GET')
-    return json({ voices: VOICES, ready: !!env.VOICEVOX_ENGINE_URL });
+    return json({ voices: VOICES, ready: !!env.VOICEVOX_ENGINE_URL }, 200, 'no-cache');
   assert(
     new URL(req.url).pathname === '/api/voicevox/generate' && req.method === 'POST',
     'Not found',

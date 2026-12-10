@@ -9,17 +9,20 @@
 - 主催者のみ対戦作成・開始・終了。ゲストはログインせず最大12人で参加
 - 記憶時間の後、ランダムな読み札を表示・自動読み上げ。同じ札配置で先着タップをサーバー判定
 - 全札終了、制限時間、目標枚数先取の3ルール
-- 終了・絶対期限（最大24時間）でDurable Objectの保存データとalarmを削除。URL再利用不可
+- 配信画面モード：対戦画面の「配信画面にする」（または招待URLに `&view=stream`、例 `/?room=…&view=stream`）で、パソコン幅（900px以上）の全画面・16:9キャプチャ向け表示に切り替え。読み札のめくり演出、札をとった人の色と番号つき表示、順位表、結果発表。Escで戻り、設定は端末に保存
+- 終了・絶対期限（最大24時間）で招待URLを無効化。結果（名前と枚数）だけを10分間残し、その後Durable Objectの保存データとalarmを削除。URL再利用不可
 - 録音・アップロード音声をR2に保存して再生。音声クレジット表示、端末音声の種類・速度選択
 - オプションのVOICEVOXエンジンで自動生成。指定クレジット付き37キャラクターを許可リスト化
 - 日本語WASM音声生成：piper-plus + ONNX Runtime Web、Worker上でローカル推論、R2に保存
+- 紙で遊ぶ：取り札・読み札をA4に並べる印刷シート、スマホ1台が札をランダムに読み上げる読み上げ係モード
+- 音声つき物理かるたセットの紹介ページ `/set/` と事前登録（`POST /api/set-requests`、D1 `set_requests`）。企画は [サービス企画](docs/SERVICE-PLAN.md)
 
 ## 構成とスケール
 
 | 用途                                           | Cloudflareサービス                            | 保存期間             |
 | ---------------------------------------------- | --------------------------------------------- | -------------------- |
 | HTML/CSS/JS、API、Clerk JWT検証                | Workers + Static Assets                       | デプロイ単位         |
-| 部屋・参加者・進行・先着判定                   | SQLite Durable Objects、WebSocket hibernation | 終了・期限切れまで   |
+| 部屋・参加者・進行・先着判定                   | SQLite Durable Objects、WebSocket hibernation | 終了後10分まで       |
 | 編集用タイトル・札の文章・メディア参照・版番号 | D1                                            | 利用者が削除するまで |
 | 画像・個別音声・WASM・モデル                   | R2                                            | 管理者が削除するまで |
 
@@ -57,6 +60,7 @@ npx wrangler d1 create its-my-karta-db
 npx wrangler secret put CLERK_PUBLISHABLE_KEY
 npx wrangler secret put CLERK_JWT_KEY
 npx wrangler secret put CLERK_AUTHORIZED_PARTIES
+npx wrangler secret put RATE_SALT   # ランダムな長い文字列（事前登録のレート制限ハッシュ用）
 npm run db:migrate:remote
 npm run deploy
 ```
@@ -82,7 +86,7 @@ npm run test:browser
 npx wrangler deploy --dry-run
 ```
 
-統合テストは実際のローカルWorkers/DO/D1/R2と一時RSA鍵のClerk形式JWTを使用します。外部Clerk実サービスへのログインは含みません。ブラウザテストはChromium（`CHROMIUM_PATH`で指定可能）とClerk UIのテストfixtureを使います。ゲームの先着はサーバー到着順で、通信遅延差を補正しません。開始後の再接続・途中参加には対応していません。部屋IDは推測困難ですが、招待URLは公開場所へ貼らないでください。
+統合テストは実際のローカルWorkers/DO/D1/R2と一時RSA鍵のClerk形式JWTを使用します。外部Clerk実サービスへのログインは含みません。ブラウザテストはChromium（`CHROMIUM_PATH`で指定可能）とClerk UIのテストfixtureを使います。ゲームの先着はサーバー到着順で、通信遅延差を補正しません。再読み込みや通信の切断のあとは、タブごとに保存した再接続用の合言葉（サーバーにはハッシュだけを保存）で同じ参加者として戻れます。得点と主催者の役割はそのままです。開始後の途中参加には対応していません。通信が切れても、ページを開いている間は間隔を広げながら（最長30秒）自動でつなぎ直します。お手つきをすると、その札は次の読み札まで取れません。接続中の全員がお手つきした札と、読んでから30秒だれも取らない札は場に残したまま次の札へ進みます（直後にはもう一度読みません）。部屋IDは推測困難ですが、招待URLは公開場所へ貼らないでください。
 
 本番へのデプロイ・外部Clerk/VOICEVOXの実接続はこのPRに含みません。
 

@@ -34,10 +34,31 @@ try {
   await host.getByText('テスト利用者', { exact: true }).waitFor();
   assert.equal(await host.locator('#card-text').inputValue(), '');
   checks++;
+  assert.equal(await host.getByRole('tablist').count(), 1);
+  assert.equal(await host.getByRole('tab').count(), 2);
+  assert.equal(await host.locator('#editor-tab').getAttribute('aria-controls'), 'editor-screen');
+  assert.equal(await host.locator('#editor-screen').getAttribute('role'), 'tabpanel');
+  await host.locator('#editor-tab').focus();
+  await host.keyboard.press('ArrowRight');
+  assert.equal(await host.locator('#play-tab').getAttribute('aria-selected'), 'true');
+  assert.equal(await host.locator('#play-tab').evaluate((e) => e === document.activeElement), true);
+  await host.locator('#play-screen').waitFor({ state: 'visible' });
+  await host.keyboard.press('ArrowLeft');
+  assert.equal(await host.locator('#editor-tab').getAttribute('aria-selected'), 'true');
+  await host.locator('#editor-screen').waitFor({ state: 'visible' });
+  assert.equal(
+    await host
+      .locator('#play-tab')
+      .innerText()
+      .then((t) => t.includes('対戦・紙で遊ぶ')),
+    true,
+  );
+  checks++;
   await host.locator('#demo').click();
   await host.locator('#deck-title').fill('ブラウザ保存かるた');
   await host.locator('#save-cloud').click();
   await host.locator('#active-deck').filter({ hasText: '版 1' }).waitFor();
+  await host.locator('.deck-row').first().waitFor();
   assert.equal(await host.locator('.deck-row').count(), 1);
   checks++;
   const other = await page();
@@ -86,10 +107,583 @@ try {
   await host.locator('#results').waitFor({ state: 'visible' });
   assert.match(await host.locator('#results').innerText(), /ゲスト の勝ち/);
   checks++;
+  const words = {
+    'あさの ひかりで きょうも げんき': 'あ',
+    'いちごを みんなで いただきます': 'い',
+    'うみの なみが よんでいる': 'う',
+    'えがおが あつまる たのしい ひ': 'え',
+    'おつきさまに おやすみなさい': 'お',
+  };
+  const streamer = await page();
+  await streamer.goto(base);
+  await streamer.locator('#login').click();
+  await streamer.getByText('テスト利用者', { exact: true }).waitFor();
+  await streamer.locator('#demo').click();
+  await streamer.locator('#play-tab').click();
+  await streamer.locator('#player-name').fill('配信者');
+  // 覚える時間が空のまま作ろうとすると、その欄へ戻して知らせる
+  await streamer.locator('#memorize').fill('');
+  await streamer.locator('#create-room').click();
+  await streamer
+    .locator('#notice-text')
+    .filter({ hasText: '覚える時間を入力してください' })
+    .waitFor();
+  assert.equal(await streamer.evaluate(() => document.activeElement?.id), 'memorize');
+  assert.equal(await streamer.locator('#memorize').getAttribute('aria-invalid'), 'true');
+  assert.equal(await streamer.locator('#start-game').isHidden(), true);
+  await streamer.locator('#memorize').fill('0');
+  await streamer.locator('#mode').selectOption('target');
+  await streamer.locator('#target').fill('2');
+  assert.equal(await streamer.locator('#duration').isHidden(), true);
+  assert.equal(await streamer.locator('#target').isVisible(), true);
+  await streamer.locator('#create-room').click();
+  await streamer.locator('#start-game').waitFor({ state: 'visible' });
+  // 参加直後はフォーカスが本文の先頭に落ちず、対戦の見出しへ移る
+  await streamer.waitForFunction(() => document.activeElement?.id === 'game-title');
+  assert.equal(
+    await streamer.evaluate(() => document.activeElement.matches(':focus-visible')),
+    false,
+  );
+  const listener = await page();
+  await listener.setViewportSize({ width: 375, height: 700 });
+  const invite2 = await streamer.locator('#invite').inputValue();
+  await listener.goto(invite2 + '&view=stream');
+  await listener.evaluate(() => localStorage.setItem('karuta-stream', '1'));
+  await listener.reload();
+  // 招待URLの着地：名前と参加ボタンだけ、名前にフォーカス、横スクロールなし
+  await listener.locator('#join-room.primary').waitFor();
+  assert.equal(await listener.evaluate(() => document.activeElement?.id), 'player-name');
+  assert.equal(await listener.locator('#create-room').isHidden(), true);
+  assert.ok((await listener.locator('#join-room').boundingBox()).y + 44 < 700);
+  const noOverflow = () =>
+    listener.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert.equal(await noOverflow(), true);
+  await listener.locator('#player-name').fill('リスナー');
+  await listener.locator('#player-name').press('Enter');
+  await listener.locator('#game').waitFor({ state: 'visible' });
+  // 狭い画面では保存済みの設定や ?view=stream があっても配信画面にしない
+  assert.equal(
+    await listener.evaluate(() => document.body.classList.contains('stream-mode')),
+    false,
+  );
+  assert.equal(await listener.locator('#stream-toggle').isHidden(), true);
+  assert.equal(await listener.locator('.play-setup').isHidden(), true);
+  assert.equal(await listener.locator('#notice-text').innerText(), '');
+  assert.equal(await noOverflow(), true);
+  const timerBox = await listener.locator('#timer').boundingBox();
+  assert.ok(timerBox.x >= 0 && timerBox.x + timerBox.width <= 375, JSON.stringify(timerBox));
+  assert.equal(
+    await listener.evaluate(() => document.querySelector('h1')?.getClientRects().length > 0),
+    true,
+  );
+  await streamer.locator('#players').getByText('リスナー').waitFor();
+  const bots = await page();
+  await bots.goto(base + '/nope');
+  await bots.evaluate(async (room) => {
+    window.bots = [];
+    for (let i = 1; i <= 10; i++) {
+      const r = await fetch(`/api/rooms/${room}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `ながいなまえのさんかしゃ${i}` }),
+      });
+      const b = await r.json();
+      const ws = new WebSocket(
+        `${location.origin.replace('http', 'ws')}/api/rooms/${room}/ws?ticket=${b.ticket}`,
+      );
+      await new Promise((ok, ng) => ((ws.onopen = ok), (ws.onerror = ng)));
+      window.bots.push(ws);
+    }
+  }, new URL(invite2).searchParams.get('room'));
+  await streamer.locator('#players .player').nth(11).waitFor();
+  const inView = (sel) =>
+    streamer.evaluate(
+      (sel) =>
+        [...document.querySelectorAll(sel)].every((e) => {
+          const r = e.getBoundingClientRect();
+          return (
+            r.width > 0 &&
+            r.top >= 0 &&
+            r.left >= 0 &&
+            r.bottom <= innerHeight &&
+            r.right <= innerWidth
+          );
+        }),
+      sel,
+    );
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
+  await streamer.locator('#stream-toggle').click();
+  assert.equal(
+    await streamer.evaluate(() => document.body.classList.contains('stream-mode')),
+    true,
+  );
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await streamer.locator('#stream-toggle').innerText(), '通常画面に戻る');
+  assert.equal(await streamer.locator('body > header').isHidden(), true);
+  assert.equal(await streamer.locator('.hero').isHidden(), true);
+  assert.equal(await streamer.locator('footer').isHidden(), true);
+  assert.deepEqual(
+    await streamer.evaluate(() => [document.documentElement.scrollHeight, innerHeight]),
+    [720, 720],
+  );
+  assert.equal(await streamer.locator('#yomi-flip.is-back').count(), 1);
+  assert.equal(await streamer.locator('#players .player').count(), 12);
+  // 切断した人は、名前の省略とは別の縮まない印で示す
+  await bots.evaluate(() => window.bots.pop().close());
+  await streamer.locator('#players .player.disconnected .offline-mark').waitFor();
+  const markFits = (p) =>
+    p.evaluate(() => {
+      const row = document.querySelector('#players .player.disconnected'),
+        cell = row.querySelector('.player-name').getBoundingClientRect(),
+        mark = row.querySelector('.offline-mark').getBoundingClientRect(),
+        other = document
+          .querySelector('#players .player:not(.disconnected) .player-name')
+          .getBoundingClientRect(),
+        box = row.getBoundingClientRect();
+      return [
+        mark.width > 0 && mark.right <= cell.right + 1 && mark.right <= box.right,
+        Math.abs(cell.width - other.width) <= 1 || !document.body.classList.contains('stream-mode'),
+        row.querySelector('.pname').textContent.includes('切断'),
+      ];
+    });
+  assert.deepEqual(await markFits(streamer), [true, true, false]);
+  await listener.locator('#players .player.disconnected .offline-mark').waitFor();
+  assert.deepEqual((await markFits(listener)).slice(0, 1), [true]);
+  assert.equal(await inView('#players .player, #timer, .game-head h2'), true);
+  // 配信中は招待URLを伏せ、「URLを表示」で見せる。コピーは本物のURL
+  assert.equal(await streamer.locator('#invite').isHidden(), true);
+  assert.equal(await streamer.locator('#invite-mask').isVisible(), true);
+  await streamer.locator('#reveal-invite').click();
+  assert.equal(await streamer.locator('#invite').isVisible(), true);
+  assert.equal(await streamer.locator('#reveal-invite').getAttribute('aria-pressed'), 'true');
+  await streamer.locator('#reveal-invite').click();
+  assert.equal(await streamer.locator('#invite').isHidden(), true);
+  await streamer.locator('#start-game').click();
+  await streamer.waitForFunction(() => !!document.activeElement?.closest('#board'));
+  for (const round of [1, 2]) {
+    await streamer.locator('#replay').waitFor({ state: 'visible' });
+    await streamer.locator('#yomi-flip:not(.is-back)').waitFor();
+    const said = await streamer.locator('#prompt-text').innerText();
+    const k = words[said];
+    assert.ok(k, said);
+    assert.equal(await streamer.locator('.yomi-front #prompt-text').isVisible(), true);
+    // 分かち書きの読み札は語の途中で折らないよう keep-all にする
+    assert.deepEqual(
+      await streamer
+        .locator('#prompt-text')
+        .evaluate((e) => [e.classList.contains('spaced'), getComputedStyle(e).wordBreak]),
+      [true, 'keep-all'],
+    );
+    const last = await streamer.locator('#board button').last().boundingBox();
+    assert.ok(last.y + last.height <= 720 && last.x + last.width <= 1280);
+    assert.equal(await inView('#players .player'), true);
+    if (round === 2) {
+      // 前の読み札で札を押した人のフォーカスが残り、お手つき表示は消えている
+      assert.equal(
+        await listener.evaluate(() => !!document.activeElement?.closest('#board')),
+        true,
+      );
+      assert.equal(await streamer.locator('#game-message').innerText(), '');
+    }
+    if (round === 1) {
+      // お手つきした人はその札の間は取れないので、配信者が間違え、リスナーが取る
+      const wrong = Object.values(words).find((x) => x !== k);
+      await streamer.getByRole('button', { name: wrong + 'の札', exact: true }).click();
+      await streamer.locator('#game-message').filter({ hasText: 'お手つき' }).waitFor();
+      // お手つき中は札を押せない表示にし、参加者一覧にも印を出す
+      await streamer.locator('#game.locked').waitFor();
+      assert.equal(await streamer.locator('#lock-note').getAttribute('hidden'), null);
+      assert.equal(
+        await streamer.locator('#board button:not(:disabled)[aria-disabled="false"]').count(),
+        0,
+      );
+      await listener.locator('#players .player.locked').filter({ hasText: '配信者' }).waitFor();
+      assert.equal(await listener.locator('#players .player.locked').count(), 1);
+      // 印があっても文字は薄くせず、名前の欄の幅も色の帯も変えない
+      assert.deepEqual(
+        await streamer.evaluate(() => {
+          const row = document.querySelector('#players .player.locked'),
+            other = document.querySelector('#players .player:not(.locked) .player-name'),
+            name = row.querySelector('.player-name');
+          let opacity = 1;
+          for (let e = name; e && e !== document.body; e = e.parentElement)
+            opacity *= Number(getComputedStyle(e).opacity);
+          return [
+            opacity,
+            Math.abs(name.getBoundingClientRect().width - other.getBoundingClientRect().width) <= 1,
+            getComputedStyle(row).borderLeftStyle,
+          ];
+        }),
+        [1, true, 'solid'],
+      );
+    } else await streamer.emulateMedia({ reducedMotion: 'reduce' });
+    await listener.getByRole('button', { name: k + 'の札', exact: true }).click();
+    const message = `リスナーさんが『${k}』の札をとった！`;
+    await streamer.locator('#take-toast').filter({ hasText: message }).waitFor();
+    // 読み札が変わったら、得点の演出を待たずにお手つきの印を外す
+    if (round === 1)
+      await streamer
+        .locator('#players .player.locked')
+        .waitFor({ state: 'detached', timeout: 1000 });
+    await streamer.locator('.take-badge').filter({ hasText: 'リスナーさん' }).first().waitFor();
+    assert.ok((await streamer.locator('#take-live').innerText()).startsWith(message));
+    await streamer
+      .locator('#players .player')
+      .filter({ hasText: 'リスナー' })
+      .locator('.score')
+      .filter({ hasText: `${round}枚` })
+      .waitFor();
+    await listener
+      .locator('#take-toast')
+      .filter({ hasText: `あなたが『${k}』` })
+      .waitFor();
+    const toastBox = await listener.locator('#take-toast').boundingBox();
+    assert.ok(toastBox.x >= 0 && toastBox.x + toastBox.width <= 375, JSON.stringify(toastBox));
+    assert.ok(toastBox.height < 120, JSON.stringify(toastBox));
+  }
+  await streamer.locator('#results').waitFor({ state: 'visible' });
+  // 勝者を読み上げ、最後に札を押した人のフォーカスは結果見出しへ移る
+  await listener.locator('#results h2').waitFor();
+  await listener.waitForFunction(() => document.activeElement?.matches('#results h2'));
+  assert.equal(
+    await listener.evaluate(() => document.activeElement.matches(':focus-visible')),
+    false,
+  );
+  assert.match(await listener.locator('#take-live').innerText(), /あなたの勝ち/);
+  assert.match(await streamer.locator('#take-live').innerText(), /リスナーさんの勝ち/);
+  assert.equal(await noOverflow(), true);
+  assert.equal(await streamer.locator('#results .ranking li').count(), 12);
+  await streamer.waitForTimeout(400);
+  assert.equal(await inView('#results h2, #results .ranking li'), true);
+  assert.match(
+    await streamer.locator('#results .ranking li.win').innerText(),
+    /1位[\s\S]*リスナー[\s\S]*2枚/,
+  );
+  await streamer.locator('.fly-card').waitFor({ state: 'detached' });
+  await streamer.keyboard.press('Escape');
+  assert.equal(
+    await streamer.evaluate(() => document.body.classList.contains('stream-mode')),
+    false,
+  );
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
+  await listener.setViewportSize({ width: 1280, height: 720 });
+  await listener.locator('body.stream-mode #stream-toggle[aria-pressed="true"]').waitFor();
+  await bots.close();
+  checks++;
+  // 200文字の読み札でも札からはみ出さない（配信画面・通常画面とも）
+  const longp = await page();
+  const longSockets = [];
+  await longp.routeWebSocket(/\/ws\?/, (ws) => {
+    longSockets.push(ws);
+    ws.connectToServer();
+  });
+  await longp.goto(base);
+  await longp.locator('#login').click();
+  await longp.getByText('テスト利用者', { exact: true }).waitFor();
+  await longp.locator('#demo').click();
+  const longText =
+    '春の野原で小さなうさぎがぴょんぴょん跳ねて、みんなと一緒に花を摘んだり歌を歌ったりしながら'
+      .repeat(5)
+      .slice(0, 200);
+  // 閉じるときに保存し直されるので、次の読み込みの直前に書き換える
+  await longp.addInitScript((t) => {
+    for (const k of Object.keys(localStorage).filter((k) => k.startsWith('karuta-draft:'))) {
+      const d = JSON.parse(localStorage.getItem(k));
+      for (const c of d.cards) c.text = c.kana + t.slice(1);
+      localStorage.setItem(k, JSON.stringify(d));
+    }
+  }, longText);
+  await longp.reload();
+  await longp.locator('#login').click();
+  await longp.getByText('テスト利用者', { exact: true }).waitFor();
+  await longp.locator('#play-tab').click();
+  await longp.locator('#memorize').fill('0');
+  await longp.locator('#player-name').fill('ながい');
+  await longp.locator('#player-name').press('Enter');
+  await longp.locator('#start-game').waitFor({ state: 'visible' });
+  await longp.locator('#stream-toggle').click();
+  await longp.locator('#start-game').click();
+  await longp.locator('#yomi-flip:not(.is-back)').waitFor();
+  const fits = () =>
+    longp.evaluate(() => {
+      const box = document.querySelector('.yomi-front'),
+        text = document.getElementById('prompt-text');
+      return [
+        [...text.textContent].length,
+        box.scrollHeight <= box.clientHeight + 1,
+        parseFloat(getComputedStyle(text).fontSize) >= 12,
+      ];
+    });
+  assert.deepEqual(await fits(), [200, true, true]);
+  assert.equal(
+    await longp.locator('#prompt-text').evaluate((e) => e.classList.contains('spaced')),
+    false,
+  );
+  await longp.setViewportSize({ width: 1366, height: 768 });
+  await longp.waitForTimeout(100);
+  assert.deepEqual(await fits(), [200, true, true]);
+  await longp.locator('#stream-toggle').click();
+  await longp.waitForTimeout(100);
+  assert.deepEqual(await fits(), [200, true, true]);
+  await longp.setViewportSize({ width: 375, height: 700 });
+  await longp.waitForTimeout(100);
+  assert.deepEqual(await fits(), [200, true, true]);
+  // ひとりでお手つきすると全員お手つき扱いになり、札を飛ばしたことを知らせる
+  const said = await longp.locator('#prompt-text').innerText();
+  const wrongCard = await longp.evaluate(
+    (k) =>
+      [...document.querySelectorAll('#board button:not(:disabled)')]
+        .map((b) => b.getAttribute('aria-label'))
+        .find((l) => l !== k + 'の札'),
+    [...said][0],
+  );
+  await longp.getByRole('button', { name: wrongCard, exact: true }).click();
+  await longp.locator('#take-toast').filter({ hasText: '全員お手つきのため次の札へ' }).waitFor();
+  assert.equal(await longp.locator('#take-live').innerText(), '全員お手つきのため次の札へ');
+  // 30秒で札が飛ばされる前の最後の5秒は、読み札に合図を出す（端末の時計を26秒進めて確かめる）
+  await longp.locator('#yomi-flip:not(.is-back)').waitFor();
+  assert.equal(await longp.locator('#card-timeout').isHidden(), true);
+  await longp.evaluate(() => {
+    const real = Date.now;
+    window.__realNow = real;
+    Date.now = () => real() + 26_000;
+  });
+  await longp.locator('#card-timeout').waitFor();
+  assert.match(await longp.locator('#card-timeout-text').innerText(), /^あと[1-5]秒で次の札へ$/);
+  await longp.evaluate(() => (Date.now = window.__realNow));
+  await longp.locator('#card-timeout').waitFor({ state: 'hidden' });
+  // 通信が切れている間は札を押せない表示にし、つながり直したら戻す
+  await longp.context().setOffline(true);
+  for (const ws of longSockets) await ws.close({ code: 1006 }).catch(() => ws.close());
+  await longp.locator('#conn-note').waitFor();
+  assert.equal(
+    await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count(),
+    0,
+  );
+  await longp.context().setOffline(false);
+  await longp.locator('#conn-note').waitFor({ state: 'hidden', timeout: 15_000 });
+  await longp.locator('#yomi-flip:not(.is-back)').waitFor();
+  assert.ok(
+    (await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count()) > 0,
+  );
+  // だれも札をとらずに終わったら、名前を並べずに引き分けと書く
+  await longp.locator('#end-game').click();
+  await longp.locator('#results h2').waitFor();
+  assert.equal(
+    await longp.locator('#results h2').innerText(),
+    '引き分け（だれも札をとりませんでした）',
+  );
+  await longp.close();
+  checks++;
   await host.locator('#editor-tab').click();
   await host.locator('#logout').click();
   await host.locator('#card-text').filter({}).waitFor();
   assert.equal(await host.locator('#card-text').inputValue(), 'ゲストの途中入力');
+  checks++;
+  // 勝利条件ごとに、既定値と整数の入力で対戦をつくれる。範囲外は理由と欄を示す
+  const modes = await page();
+  for (const [mode, typed] of [
+    ['all', {}],
+    ['time', {}],
+    ['target', {}],
+    ['all', { memorize: '1' }],
+    ['time', { memorize: '3', duration: '10' }],
+    ['target', { target: '4' }],
+  ]) {
+    await modes.goto(base);
+    await modes.locator('#login').click();
+    await modes.getByText('テスト利用者', { exact: true }).waitFor();
+    if (!(await modes.locator('#card-count').innerText()).startsWith('5'))
+      await modes.locator('#demo').click();
+    await modes.locator('#play-tab').click();
+    await modes.locator('#mode').selectOption(mode);
+    for (const [id, value] of Object.entries(typed)) await modes.locator('#' + id).fill(value);
+    if (mode === 'time' && !typed.duration) {
+      await modes.locator('#duration').fill('0.1');
+      await modes.locator('#player-name').fill('もーど');
+      await modes.locator('#create-room').click();
+      await modes
+        .locator('#notice-text')
+        .filter({ hasText: '対戦時間は0.17（10秒）〜60分で入力してください' })
+        .waitFor();
+      assert.equal(await modes.evaluate(() => document.activeElement?.id), 'duration');
+      await modes.locator('#duration').fill('5');
+    }
+    if (mode === 'target' && typed.target) {
+      // 札が5枚なら、目標の枚数10は札の枚数を理由に止める
+      await modes.locator('#target').fill('10');
+      await modes.locator('#player-name').fill('もーど');
+      await modes.locator('#create-room').click();
+      await modes
+        .locator('#notice-text')
+        .filter({ hasText: '目標の枚数は1〜5枚の整数で入力してください' })
+        .waitFor();
+      assert.equal(await modes.evaluate(() => document.activeElement?.id), 'target');
+      await modes.locator('#target').fill(typed.target);
+    }
+    await modes.locator('#player-name').fill('もーど');
+    await modes.locator('#create-room').click();
+    await modes
+      .locator('#start-game')
+      .waitFor({ state: 'visible', timeout: 8000 })
+      .catch(async (e) => {
+        throw new Error(
+          `${mode} ${JSON.stringify(typed)}: ${await modes.locator('#notice-text').innerText()} ${e.message}`,
+        );
+      });
+  }
+  await modes.close();
+  checks++;
+  const paper = await page();
+  await paper.addInitScript(() => {
+    window.__spoken = [];
+    speechSynthesis.speak = (u) => window.__spoken.push(u.text);
+  });
+  await paper.goto(base);
+  await paper.locator('#demo').click();
+  await paper.goto(base + '/#table-play');
+  await paper.reload();
+  await paper.locator('#table-play').waitFor({ state: 'visible' });
+  await paper.locator('#table-start').click();
+  await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-next');
+  assert.equal(await paper.locator('#table-prev').isDisabled(), true);
+  assert.equal((await paper.locator('#table-text').innerText()).length > 0, true);
+  assert.equal((await paper.evaluate(() => window.__spoken)).length, 1);
+  await paper.locator('#table-next').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  await paper.locator('#table-prev').click();
+  await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal((await paper.evaluate(() => window.__spoken)).length, 3);
+  await paper.locator('#table-next').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  const order = await paper.locator('#table-text').innerText();
+  // 再読み込みしても「続きから読む」で同じ札から再開できる
+  await paper.reload();
+  await paper.locator('#table-resume').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('#table-resume').innerText(), '続きから読む（2 / 5 枚目）');
+  assert.equal(await paper.locator('#table-start').innerText(), '最初から');
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-resume');
+  await paper.locator('#table-resume').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  assert.equal(await paper.locator('#table-text').innerText(), order);
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-next');
+  // 「やめる」でも位置は残り、「最初から」で読み直すと消える
+  await paper.locator('#table-stop').click();
+  await paper.locator('#table-resume').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-resume');
+  await paper.locator('#table-resume').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  await paper.locator('#table-stop').click();
+  await paper.locator('#table-reader').waitFor({ state: 'hidden' });
+  await paper.locator('#table-start').click();
+  for (let i = 0; i < 5; i++) await paper.locator('#table-next').click();
+  await paper.locator('#table-text').filter({ hasText: 'すべての札を読みました' }).waitFor();
+  assert.equal(await paper.locator('#table-announce').innerText(), 'すべての札を読みました');
+  await paper.locator('#table-restart').waitFor({ state: 'visible' });
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-restart');
+  assert.equal(
+    await paper.evaluate(() =>
+      Object.keys(localStorage).some((k) => k.startsWith('karuta-table:')),
+    ),
+    false,
+  );
+  checks++;
+  await paper.locator('#table-print').click();
+  await paper.locator('#print-sheet').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('#print-sheet').getAttribute('role'), 'dialog');
+  assert.equal(await paper.locator('#print-sheet').getAttribute('aria-modal'), 'true');
+  assert.deepEqual(
+    await paper.evaluate(() => {
+      const t = document.querySelector('#print-sheet .ptext');
+      return [t.classList.contains('spaced'), getComputedStyle(t).wordBreak];
+    }),
+    [true, 'keep-all'],
+  );
+  assert.equal(
+    await paper.evaluate(() =>
+      ['header', 'main', 'footer'].every((t) => document.querySelector(t).inert),
+    ),
+    true,
+  );
+  assert.equal(
+    await paper.evaluate(() => document.activeElement?.closest('#print-sheet') !== null),
+    true,
+  );
+  assert.equal(await paper.evaluate(() => document.querySelector('body > .skip-link').inert), true);
+  for (let i = 0; i < 6; i++) {
+    await paper.keyboard.press('Tab');
+    assert.equal(
+      await paper.evaluate(() => !!document.activeElement?.closest('#print-sheet')),
+      true,
+    );
+  }
+  await paper.keyboard.press('Shift+Tab');
+  assert.equal(await paper.evaluate(() => !!document.activeElement?.closest('#print-sheet')), true);
+  assert.equal(await paper.locator('.pcard.torifuda').count(), 5);
+  assert.equal(await paper.locator('.pcard.yomifuda').count(), 5);
+  await paper.evaluate(() => {
+    window.print = () => {
+      window.__printed = true;
+    };
+  });
+  await paper.locator('#print-go').click();
+  await paper.waitForFunction(() => window.__printed === true);
+  await paper.locator('#print-close').click();
+  await paper.locator('#print-sheet').waitFor({ state: 'hidden' });
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-print');
+  assert.equal(
+    await paper.evaluate(() =>
+      ['header', 'main', 'footer'].every((t) => !document.querySelector(t).inert),
+    ),
+    true,
+  );
+  checks++;
+  await paper
+    .locator('#print-close')
+    .click()
+    .catch(() => {});
+  await paper.locator('#editor-tab').click();
+  await paper.locator('#paper a[href$="#table-play"]').click();
+  await paper.locator('#play-screen').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('#editor-screen').isHidden(), true);
+  const toast = await page();
+  await toast.setViewportSize({ width: 375, height: 700 });
+  await toast.goto(base);
+  assert.equal(await toast.locator('#notice').isVisible(), false);
+  await toast.locator('#save-card').click();
+  await toast.locator('#notice').filter({ hasText: 'ログイン' }).waitFor({ state: 'visible' });
+  const box = await toast.locator('#notice').boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 700 && box.x >= 0 && box.x + box.width <= 375);
+  assert.ok(
+    parseFloat(await toast.locator('#notice').evaluate((n) => getComputedStyle(n).fontSize)) >= 14,
+  );
+  await toast.locator('#notice-close').click();
+  await toast.locator('#notice').waitFor({ state: 'hidden' });
+  await toast.locator('#demo').click();
+  await toast.locator('#notice').waitFor({ state: 'visible' });
+  assert.equal(await toast.locator('#notice-close').isHidden(), true);
+  await toast.locator('#notice').waitFor({ state: 'hidden', timeout: 9000 });
+  await toast.goto(base);
+  await toast.keyboard.press('Tab');
+  assert.equal(await toast.evaluate(() => document.activeElement?.className), 'skip-link');
+  await toast.keyboard.press('Enter');
+  assert.equal(await toast.evaluate(() => document.activeElement?.id), 'main');
+  checks++;
+  const empty = await page();
+  await empty.goto(base + '/#table-play');
+  await empty.locator('#table-demo').waitFor({ state: 'visible' });
+  assert.equal(await empty.locator('#table-start').isDisabled(), true);
+  assert.equal(await empty.evaluate(() => document.activeElement?.id), 'table-play-title');
+  assert.match(await empty.locator('#table-status').innerText(), /まだ札がありません/);
+  await empty.locator('#table-to-editor').click();
+  await empty.locator('#editor-screen').waitFor({ state: 'visible' });
+  await empty.locator('#paper a[href$="#table-play"]').click();
+  await empty.locator('#table-demo').click();
+  assert.equal(await empty.locator('#table-start').isEnabled(), true);
+  await empty.locator('#table-start').click();
+  await empty.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal(await empty.locator('#table-status').innerText(), '');
   checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
@@ -100,7 +694,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, guest capture, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();
