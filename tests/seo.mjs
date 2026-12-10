@@ -106,12 +106,16 @@ try {
   await page.goto(origin + '/set/');
   const setMeta = await page.evaluate(() => ({
     h1: document.querySelectorAll('h1').length,
+    og: document.querySelector('meta[property="og:image"]').content,
+    twitter: document.querySelector('meta[name="twitter:image"]').content,
     types: JSON.parse(document.querySelector('script[type="application/ld+json"]').textContent)[
       '@graph'
     ].map((x) => x['@type']),
     faq: document.querySelectorAll('#faq details').length,
     overflow: document.documentElement.scrollWidth > innerWidth,
   }));
+  assert.equal(setMeta.og, site + '/og-set.png');
+  assert.equal(setMeta.twitter, site + '/og-set.png');
   assert.equal(setMeta.h1, 1);
   assert.deepEqual(setMeta.types, ['WebPage', 'BreadcrumbList']);
   assert.equal(setMeta.faq, 5);
@@ -127,6 +131,9 @@ try {
   const png = await readFile('public/og-image.png');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
+  const setPng = await readFile('public/og-set.png');
+  assert.equal(setPng.readUInt32BE(16), 1200);
+  assert.equal(setPng.readUInt32BE(20), 630);
   const icon = await readFile('public/apple-touch-icon.png');
   assert.equal(icon.readUInt32BE(16), 180);
   assert.equal(icon.readUInt32BE(20), 180);

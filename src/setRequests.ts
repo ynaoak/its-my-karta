@@ -1,18 +1,41 @@
-import { body, json, assert, type Env } from './types';
+import { body, json, assert, HttpError, type Env } from './types';
 
 const PLANS = ['set', 'speaker', 'undecided'];
 const SETS = ['1', '2-5', '6+'];
 const USE_CASES = ['family', 'streamer', 'school', 'event', 'other'];
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOCAL = /^[^\s@.]+(\.[^\s@.]+)*$/;
+const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+const RATE_LIMIT = 5;
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-export async function setRequests(req: Request, env: Env): Promise<Response> {
-  assert(req.method === 'POST', 'Method not allowed', 405);
-  const b = await body(req, 4_000);
+export interface SetRequest {
+  email: string;
+  plan: string;
+  sets: string;
+  useCase: string;
+  message: string;
+}
+
+function validEmail(email: string) {
+  if (email.length > 254) return false;
+  const at = email.indexOf('@');
+  if (at < 1 || at !== email.lastIndexOf('@')) return false;
+  const local = email.slice(0, at);
+  const labels = email.slice(at + 1).split('.');
+  return (
+    local.length <= 64 &&
+    LOCAL.test(local) &&
+    labels.length >= 2 &&
+    labels.every((l) => l.length <= 63 && LABEL.test(l))
+  );
+}
+
+export function validateSetRequest(b: any): SetRequest {
   assert(b && typeof b === 'object', 'リクエストが不正です');
-  if (typeof b.website === 'string' && b.website.length > 0) return json({ ok: true }, 201);
   assert(typeof b.email === 'string', 'メールアドレスを入力してください');
   const email = b.email.trim().toLowerCase();
-  assert(email.length <= 254 && EMAIL.test(email), 'メールアドレスの形式が正しくありません');
+  assert(validEmail(email), 'メールアドレスの形式が正しくありません');
   assert(PLANS.includes(b.plan), '気になるセットを選んでください');
   assert(SETS.includes(b.sets), '希望する部数を選んでください');
   assert(USE_CASES.includes(b.useCase), '使う場面を選んでください');
@@ -23,14 +46,45 @@ export async function setRequests(req: Request, env: Env): Promise<Response> {
   const message = typeof b.message === 'string' ? b.message.trim() : '';
   assert(message.length <= 500, 'ひと言は500文字までです');
   assert(b.consent === true, '「お預かりする情報」への同意が必要です');
+  return { email, plan: b.plan, sets: b.sets, useCase: b.useCase, message };
+}
+
+async function sha256Hex(text: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+async function limit(req: Request, env: Env, now: number) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = await sha256Hex(ip + ':' + new Date(now).toISOString().slice(0, 10));
+  await env.DB.prepare('DELETE FROM set_request_hits WHERE at < ?')
+    .bind(now - DAY_MS)
+    .run();
+  const row = await env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM set_request_hits WHERE key = ? AND at >= ?',
+  )
+    .bind(key, now - RATE_WINDOW_MS)
+    .first<{ n: number }>();
+  if ((row?.n ?? 0) >= RATE_LIMIT)
+    throw new HttpError(429, '短い時間に送信が続いたため受け付けを止めています。');
+  await env.DB.prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)').bind(key, now).run();
+}
+
+export async function setRequests(req: Request, env: Env): Promise<Response> {
+  assert(req.method === 'POST', 'Method not allowed', 405);
+  assert(req.headers.get('Origin') === new URL(req.url).origin, 'Forbidden', 403);
   const now = Date.now();
+  await limit(req, env, now);
+  const b = await body(req, 4_000);
+  assert(b && typeof b === 'object', 'リクエストが不正です');
+  if (typeof b.website === 'string' && b.website.length > 0) return json({ ok: true }, 201);
+  const r = validateSetRequest(b);
   await env.DB.prepare(
     `INSERT INTO set_requests (id, email, plan, sets, use_case, message, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(email) DO UPDATE SET plan = excluded.plan, sets = excluded.sets,
-       use_case = excluded.use_case, message = excluded.message, updated_at = excluded.updated_at`,
+     ON CONFLICT(email) DO NOTHING`,
   )
-    .bind(crypto.randomUUID(), email, b.plan, b.sets, b.useCase, message || null, now, now)
+    .bind(crypto.randomUUID(), r.email, r.plan, r.sets, r.useCase, r.message || null, now, now)
     .run();
   return json({ ok: true }, 201);
 }

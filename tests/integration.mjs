@@ -205,8 +205,18 @@ try {
   );
   assert.equal((await json('/api/tts/config', { user: null })).ready, false);
   ok();
+  let ipCounter = 0;
   const reg = (data, headers = {}) =>
-    api('/api/set-requests', { method: 'POST', user: null, data, headers });
+    api('/api/set-requests', {
+      method: 'POST',
+      user: null,
+      data,
+      headers: {
+        Origin: 'https://karta.test',
+        'CF-Connecting-IP': '203.0.113.' + (++ipCounter % 250),
+        ...headers,
+      },
+    });
   const valid = {
     email: ' Foo@Example.com ',
     plan: 'set',
@@ -228,9 +238,9 @@ try {
   assert.deepEqual(await sr.json(), { ok: true });
   assert.equal(await count(), 1);
   row = await db.prepare('SELECT * FROM set_requests').first();
-  assert.equal(row.plan, 'speaker');
-  assert.equal(row.sets, '6+');
-  assert.equal(row.message, null);
+  assert.equal(row.plan, 'set');
+  assert.equal(row.sets, '2-5');
+  assert.equal(row.message, 'よろしく');
   assert.equal((await reg({ ...valid, email: 'not-an-email' })).status, 400);
   assert.equal((await reg({ ...valid, plan: 'x' })).status, 400);
   assert.equal((await reg({ ...valid, message: 'あ'.repeat(501) })).status, 400);
@@ -242,7 +252,21 @@ try {
   sr = await reg({ ...valid, email: 'evil@example.com' }, { Origin: 'https://evil.example' });
   assert.equal(sr.status, 403);
   assert.equal(await count("WHERE email = 'evil@example.com'"), 0);
+  sr = await api('/api/set-requests', { method: 'POST', user: null, data: valid });
+  assert.equal(sr.status, 403);
   assert.equal((await api('/api/set-requests', { user: null })).status, 405);
+  const limited = { 'CF-Connecting-IP': '198.51.100.7' };
+  for (let i = 0; i < 5; i++)
+    assert.equal((await reg({ ...valid, email: `rate${i}@example.com` }, limited)).status, 201);
+  sr = await reg({ ...valid, email: 'rate5@example.com' }, limited);
+  assert.equal(sr.status, 429);
+  assert.ok((await sr.json()).error);
+  assert.equal(await count("WHERE email = 'rate5@example.com'"), 0);
+  assert.equal((await reg({ ...valid, website: 'x' }, limited)).status, 429);
+  assert.equal((await reg({ ...valid, email: 'other-ip@example.com' })).status, 201);
+  const hits = (await db.prepare('SELECT key FROM set_request_hits').all()).results;
+  assert.ok(hits.length >= 6);
+  assert.ok(hits.every((h) => /^[a-f0-9]{64}$/.test(h.key)));
   ok();
   console.log(
     `PASS ${checks} integration groups: real D1, R2, Clerk JWT verification, concurrent capture, all/time/target/host/expiry deletion`,

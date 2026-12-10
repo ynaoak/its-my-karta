@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, rules, KANA, readLimited, HttpError } from '../src/types';
+import { validateSetRequest } from '../src/setRequests';
 import { sniff } from '../src/media';
 import { VOICES } from '../src/voicevox-catalog';
 const c = { kana: 'あ', text: 'あさ', image: '/api/media/image/' + 'a'.repeat(64) };
@@ -54,4 +55,48 @@ test('商用利用に個別確認が必要な7キャラクターは選択不可�
       ),
     );
   }
+});
+const sr = { email: ' Foo@Example.com ', plan: 'set', sets: '1', useCase: 'family', consent: true };
+test('事前登録: 正規化して受け付ける', () => {
+  assert.deepEqual(validateSetRequest({ ...sr, message: ' よろしく ' }), {
+    email: 'foo@example.com',
+    plan: 'set',
+    sets: '1',
+    useCase: 'family',
+    message: 'よろしく',
+  });
+  assert.equal(validateSetRequest({ ...sr, message: null }).message, '');
+});
+test('事前登録: 不正なメール・同意なし・不正な選択肢・長いひと言を拒否', () => {
+  for (const email of [
+    'a@b..c',
+    'a..b@example.com',
+    '.a@example.com',
+    'a.@example.com',
+    'a@.example.com',
+    'a@example.',
+    'a@example',
+    'a@-b.com',
+    'a b@example.com',
+    'a@@example.com',
+    '',
+  ])
+    assert.throws(
+      () => validateSetRequest({ ...sr, email }),
+      (e: HttpError) => e.status === 400,
+      email,
+    );
+  assert.throws(() => validateSetRequest({ ...sr, email: 1 }));
+  assert.throws(() => validateSetRequest({ ...sr, consent: undefined }));
+  assert.throws(() => validateSetRequest({ ...sr, consent: 'true' }));
+  assert.throws(() => validateSetRequest({ ...sr, plan: 'x' }));
+  assert.throws(() => validateSetRequest({ ...sr, sets: '9' }));
+  assert.throws(() => validateSetRequest({ ...sr, useCase: 'x' }));
+  assert.throws(() => validateSetRequest({ ...sr, message: 'あ'.repeat(501) }));
+  assert.throws(() => validateSetRequest({ ...sr, message: 5 }));
+  assert.throws(() => validateSetRequest(null));
+  assert.equal(validateSetRequest({ ...sr, message: 'あ'.repeat(500) }).message.length, 500);
+});
+test('事前登録: honeypotは呼び出し側で扱い、検証関数は本文のみを見る', () => {
+  assert.equal(validateSetRequest({ ...sr, website: 'spam' }).email, 'foo@example.com');
 });

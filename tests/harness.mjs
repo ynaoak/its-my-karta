@@ -100,7 +100,11 @@ export async function setup({ engine = false } = {}) {
   );
   await mf.ready;
   const db = await mf.getD1Database('DB');
-  for (const migration of ['0001_decks.sql', '0002_set_requests.sql']) {
+  for (const migration of [
+    '0001_decks.sql',
+    '0002_set_requests.sql',
+    '0003_set_request_hits.sql',
+  ]) {
     const sql = await readFile('migrations/' + migration, 'utf8');
     await db.batch(
       sql

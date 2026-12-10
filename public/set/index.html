@@ -24,28 +24,54 @@
       content="声が入ったオリジナルかるたを、紙の札と箱で。読み札のQRから札の声が流れるセットの事前登録を受付中です。"
     />
     <meta property="og:url" content="https://yondetotte.oshi-katsu.com/set/" />
-    <meta property="og:image" content="https://yondetotte.oshi-katsu.com/og-image.png" />
+    <meta property="og:image" content="https://yondetotte.oshi-katsu.com/og-set.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="わたしのかるた — 音声つき物理かるたセットの事前登録" />
+    <meta
+      property="og:image:alt"
+      content="わたしのかるた｜音声つき物理かるたセット事前登録受付中。読み札と取り札のイメージ"
+    />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="音声つき物理かるたセット（事前登録）｜わたしのかるた" />
     <meta
       name="twitter:description"
       content="読み札のQRから声が流れる、紙のオリジナルかるたセット。販売開始前の事前登録を受付中です。"
     />
-    <meta name="twitter:image" content="https://yondetotte.oshi-katsu.com/og-image.png" />
-    <meta name="twitter:image:alt" content="わたしのかるた 音声つき物理かるたセット" />
+    <meta name="twitter:image" content="https://yondetotte.oshi-katsu.com/og-set.png" />
+    <meta
+      name="twitter:image:alt"
+      content="わたしのかるた｜音声つき物理かるたセット事前登録受付中"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="stylesheet"
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+      onload="
+        this.onload = null;
+        this.rel = 'stylesheet';
+      "
     />
+    <noscript
+      ><link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+    /></noscript>
     <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&amp;display=block"
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&amp;icon_names=mail,qr_code_2,smartphone&amp;display=block"
+      onload="
+        this.onload = null;
+        this.rel = 'stylesheet';
+      "
     />
+    <noscript
+      ><link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&amp;icon_names=mail,qr_code_2,smartphone&amp;display=block"
+    /></noscript>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/set.css" />
     <script type="application/ld+json">
@@ -84,14 +110,14 @@
   </head>
   <body class="set-body">
     <header class="set-header">
-      <a class="brand" href="/" aria-label="わたしのかるた ホーム"
+      <a class="brand" href="/"
         ><img
           class="brand-mark"
           src="/favicon.svg"
           width="48"
           height="48"
           alt=""
-        />わたしのかるた<small>配信かるた制作室</small></a
+        />わたしのかるた</a
       >
       <a class="set-header-link" href="/">オンラインで札をつくる</a>
     </header>
@@ -124,11 +150,11 @@
         <h2 id="contents-title">届くもの（予定）</h2>
         <dl class="set-defs">
           <div>
-            <dt>取り札 46枚</dt>
+            <dt>取り札（最大46枚）</dt>
             <dd>札ごとに選んだ画像とかな</dd>
           </div>
           <div>
-            <dt>読み札 46枚</dt>
+            <dt>読み札（最大46枚）</dt>
             <dd>ことばと再生用のQR</dd>
           </div>
           <div>
@@ -147,7 +173,7 @@
 
       <section class="set-section" id="voice" aria-labelledby="voice-title">
         <h2 id="voice-title">声の流し方は2通り</h2>
-        <div class="set-table-wrap" tabindex="0" role="region" aria-labelledby="voice-title">
+        <div class="set-table-wrap">
           <table class="set-table">
             <thead>
               <tr>
@@ -165,23 +191,23 @@
             <tbody>
               <tr>
                 <th scope="row">仕組み</th>
-                <td>スマホ1台が札をランダムな順に読み上げる</td>
-                <td>読み札のQRを読むと、その1枚の声が流れる</td>
+                <td data-label="スマホで読み上げ係">スマホ1台が札をランダムな順に読み上げる</td>
+                <td data-label="読み札のQR">読み札のQRを読むと、その1枚の声が流れる</td>
               </tr>
               <tr>
                 <th scope="row">向いている場面</th>
-                <td>みんなで机を囲んで遊ぶとき</td>
-                <td>聞き逃した札をもう一度聞くとき</td>
+                <td data-label="スマホで読み上げ係">みんなで机を囲んで遊ぶとき</td>
+                <td data-label="読み札のQR">聞き逃した札をもう一度聞くとき</td>
               </tr>
               <tr>
                 <th scope="row">使えるようになる時期</th>
-                <td>いまから使えます（自分で印刷した札でも可）</td>
-                <td>セットの販売に合わせて対応予定</td>
+                <td data-label="スマホで読み上げ係">いまから使えます（自分で印刷した札でも可）</td>
+                <td data-label="読み札のQR">セットの販売に合わせて対応予定</td>
               </tr>
               <tr>
                 <th scope="row">声がない札</th>
-                <td>端末の読み上げ音声で読みます</td>
-                <td>端末の読み上げ音声で読みます</td>
+                <td data-label="スマホで読み上げ係">端末の読み上げ音声で読みます</td>
+                <td data-label="読み札のQR">端末の読み上げ音声で読みます</td>
               </tr>
             </tbody>
           </table>
@@ -191,10 +217,10 @@
       <section class="set-section" id="scenes" aria-labelledby="scenes-title">
         <h2 id="scenes-title">こんな集まりで遊べます</h2>
         <ul class="set-list">
-          <li><strong>家族の年末年始</strong> — 祖父母の声と子どもの絵で札をつくる</li>
-          <li><strong>配信者のファングッズ</strong> — いつもの挨拶を本人の声で読み札に</li>
-          <li><strong>教室や学童</strong> — 端末が1台でも全員で遊べる</li>
-          <li><strong>イベントや結婚式</strong> — 思い出のことばを記念品として残す</li>
+          <li><strong>家族の年末年始</strong>：祖父母の声と子どもの絵で札をつくる</li>
+          <li><strong>配信者のファングッズ</strong>：いつもの挨拶を本人の声で読み札に</li>
+          <li><strong>教室や学童</strong>：端末が1台でも全員で遊べる</li>
+          <li><strong>イベントや結婚式</strong>：思い出のことばを記念品として残す</li>
         </ul>
       </section>
 
@@ -227,7 +253,7 @@
         <form class="set-form" id="set-form" novalidate>
           <noscript><p class="set-note">登録フォームの利用にはJavaScriptが必要です。</p></noscript>
           <div class="set-field">
-            <label for="set-email">メールアドレス</label>
+            <label for="set-email">メールアドレス<span class="set-req">必須</span></label>
             <input
               id="set-email"
               name="email"
@@ -281,25 +307,27 @@
             <input id="set-website" name="website" type="text" tabindex="-1" autocomplete="off" />
           </div>
           <label class="set-choice set-consent"
-            ><input
-              type="checkbox"
-              name="consent"
-              required
-            />下の「お預かりする情報」に同意します</label
+            ><input type="checkbox" name="consent" required /><span
+              ><a href="#privacy">お預かりする情報</a>に同意します<span class="set-req"
+                >必須</span
+              ></span
+            ></label
           >
           <button class="primary set-submit" type="submit">
             <span class="material-symbols-outlined" aria-hidden="true">mail</span
             ><span class="set-submit-label">メールで事前登録する</span>
           </button>
-          <p class="set-message set-ok" id="set-ok" role="status" hidden></p>
-          <p class="set-message set-error" id="set-error" role="alert" hidden></p>
+          <p class="set-message set-error" id="set-error" role="alert"></p>
         </form>
-        <h3 class="set-h3">お預かりする情報</h3>
+        <div class="set-success" id="set-success" tabindex="-1">
+          <p class="set-message set-ok" id="set-ok" role="status"></p>
+        </div>
+        <h3 class="set-h3" id="privacy">お預かりする情報</h3>
         <p class="set-p">
-          メールアドレスと、フォームで選んだ内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。
+          メールアドレスと、フォームで選んだ内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。登録情報は、販売開始のお知らせを送ったあと、または受付を終了したときに削除します。
         </p>
         <!-- TODO: 運営者名と連絡先（メールまたはフォーム）を記載 -->
-        <p class="set-p">連絡先：準備中</p>
+        <p class="set-p">削除の依頼先：準備中（公開前に記載します）</p>
       </section>
 
       <section class="set-section" id="faq" aria-labelledby="faq-title">
@@ -329,7 +357,7 @@
         <details>
           <summary>スマホがなくても遊べますか？</summary>
           <p>
-            読み上げ係を人が担当すれば、紙の札だけで遊べます。スマホなしで声を流すスピーカーつきセットは検討中です。
+            読み上げ係モードを使わず、人が読み上げ係を担当すれば、紙の札だけで遊べます。スマホなしで声を流すスピーカーつきセットは検討中です。
           </p>
         </details>
       </section>
@@ -344,13 +372,19 @@
     <script type="module">
       const form = document.getElementById('set-form'),
         ok = document.getElementById('set-ok'),
+        success = document.getElementById('set-success'),
         err = document.getElementById('set-error'),
+        email = document.getElementById('set-email'),
         button = form.querySelector('button[type=submit]'),
         label = form.querySelector('.set-submit-label'),
-        fallback = '送信できませんでした。時間をおいてもう一度お試しください。';
+        fallback = '送信できませんでした。時間をおいてもう一度お試しください。',
+        busy =
+          '短い時間に送信が続いたため受け付けを止めています。10分ほどおいてもう一度お試しください。';
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
-        ok.hidden = err.hidden = true;
+        err.textContent = '';
+        email.removeAttribute('aria-invalid');
+        email.removeAttribute('aria-describedby');
         if (!form.reportValidity()) return;
         const f = new FormData(form),
           idle = label.textContent;
@@ -372,13 +406,21 @@
             }),
           });
           const data = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(data.error || fallback);
-          form.reset();
-          ok.textContent = '登録しました。販売開始のお知らせをお送りします。';
-          ok.hidden = false;
-        } catch (x) {
-          err.textContent = x instanceof TypeError ? fallback : x.message || fallback;
-          err.hidden = false;
+          if (r.ok) {
+            form.reset();
+            form.hidden = true;
+            ok.textContent = '登録しました。販売開始のお知らせをお送りします。';
+            success.focus();
+          } else if (r.status === 400 && data.error) {
+            err.textContent = data.error;
+            if (data.error.includes('メール')) {
+              email.setAttribute('aria-invalid', 'true');
+              email.setAttribute('aria-describedby', 'set-error');
+              email.focus();
+            }
+          } else err.textContent = r.status === 429 ? busy : fallback;
+        } catch {
+          err.textContent = fallback;
         } finally {
           button.disabled = false;
           label.textContent = idle;
