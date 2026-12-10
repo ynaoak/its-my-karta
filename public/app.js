@@ -665,7 +665,9 @@ async function joinRoom(id) {
     const b = JSON.parse(e.data);
     if (b.type === 'state') renderGame(b);
     else if (b.type === 'miss' || b.type === 'error') {
-      $('game-message').textContent = b.message;
+      // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
+      $('game-message').textContent = '';
+      requestAnimationFrame(() => ($('game-message').textContent = b.message));
       if (b.type === 'miss' && tapped && !still())
         tapped.animate(
           [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
@@ -681,7 +683,7 @@ async function joinRoom(id) {
   };
   socket.onerror = () => notice('対戦に接続できません。期限や接続を確認してください');
   $('game').hidden = false;
-  if (streamPref) setStream(true, false);
+  applyStream();
   $('invite').value = `${location.origin}/?room=${id}`;
   history.replaceState(null, '', `?room=${id}`);
   document.body.classList.add('room-view');
@@ -1032,20 +1034,31 @@ const PALETTE = [
   '#0f716e',
   '#a02a6e',
   '#4f5c16',
+  '#7a4a1e',
+  '#3d3fa0',
+  '#55606b',
+  '#00607a',
 ];
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-let seenTake, takeTimer, playersSig, tapped, streamPref;
+const wide = matchMedia('(min-width: 900px)');
+let seenTake, takeTimer, playersSig, tapped, streamPref, holdPlayers;
 try {
   streamPref = localStorage.getItem('karuta-stream') === '1';
 } catch {}
-const colorOf = (id) =>
-  PALETTE[
-    Math.max(
-      0,
-      game?.players.findIndex((p) => p.id === id),
-    ) % 8
-  ];
+const seat = (id) => Math.max(0, game?.players.findIndex((p) => p.id === id) ?? 0);
+const colorOf = (id) => PALETTE[seat(id) % PALETTE.length];
 const who = (p) => (p.id === playerId ? 'あなた' : `${p.name}さん`);
+function setText(id, value) {
+  const el = typeof id === 'string' ? $(id) : id;
+  if (el.textContent !== value) el.textContent = value;
+}
+function chipFor(id) {
+  const chip = document.createElement('i');
+  chip.className = 'chip';
+  chip.textContent = String(seat(id) + 1);
+  chip.setAttribute('aria-hidden', 'true');
+  return chip;
+}
 function icons() {
   if ($('icon-font')) return;
   const link = document.createElement('link');
@@ -1060,21 +1073,28 @@ function icons() {
       .catch(() => {});
   document.head.append(link);
 }
-function setStream(on, fullscreen = true) {
-  const was = document.body.classList.contains('stream-mode');
+// 配信画面はパソコン幅のときだけ。狭い画面では設定を覚えたまま通常表示にする
+function applyStream() {
+  const on = !!streamPref && wide.matches && !$('game').hidden,
+    was = document.body.classList.contains('stream-mode');
   document.body.classList.toggle('stream-mode', on);
   $('stream-toggle').setAttribute('aria-pressed', String(on));
-  $('stream-toggle').textContent = on ? '通常画面に戻る' : '配信画面にする';
+  setText('stream-toggle', on ? '通常画面に戻る' : '配信画面にする');
+  if (on) icons();
+  if (was !== on) requestAnimationFrame(fitBoard);
+  return on;
+}
+function setStream(on, fullscreen = true) {
   streamPref = on;
   try {
     localStorage.setItem('karuta-stream', on ? '1' : '0');
   } catch {}
-  if (on) icons();
+  on = applyStream();
   if (on && fullscreen && !document.fullscreenElement)
     document.documentElement.requestFullscreen?.().catch(() => {});
   if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
-  if (was !== on) requestAnimationFrame(fitBoard);
 }
+wide.addEventListener('change', applyStream);
 $('stream-toggle').onclick = () => setStream(!document.body.classList.contains('stream-mode'));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('stream-mode')) setStream(false);
@@ -1117,21 +1137,20 @@ function renderPlayers(b) {
     sig = JSON.stringify([playerId, sorted]);
   if (sig === playersSig) return;
   playersSig = sig;
+  $('players').dataset.count = b.players.length > 8 ? 'many' : '';
   $('players').replaceChildren();
   for (const p of sorted) {
     const el = document.createElement('span');
     el.className = 'player' + (p.id === playerId ? ' me' : '');
     el.dataset.id = p.id;
     el.style.setProperty('--pc', colorOf(p.id));
-    const chip = document.createElement('i');
-    chip.className = 'chip';
     const name = document.createElement('span');
     name.className = 'player-name';
     name.textContent = `${p.host ? '♛ ' : ''}${p.name}${p.connected ? '' : '（切断）'}`;
     const score = document.createElement('b');
     score.className = 'score';
     score.textContent = `${p.score}枚`;
-    el.append(chip, name, score);
+    el.append(chipFor(p.id), name, score);
     $('players').append(el);
   }
 }
@@ -1152,8 +1171,8 @@ function showTake(t, b) {
     still()
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [
-          { opacity: 0, transform: 'translate(-50%, -12px) scale(0.92)' },
-          { opacity: 1, transform: 'translate(-50%, 0) scale(1)' },
+          { opacity: 0, transform: 'translateY(-12px) scale(0.92)' },
+          { opacity: 1, transform: 'translateY(0) scale(1)' },
         ],
     { duration: still() ? 120 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' },
   );
@@ -1167,7 +1186,7 @@ function showTake(t, b) {
   button.querySelector('.take-badge')?.remove();
   const badge = document.createElement('span');
   badge.className = 'take-badge';
-  badge.textContent = who(p);
+  badge.textContent = `${seat(p.id) + 1} ${who(p)}`;
   button.append(badge);
   button.style.setProperty('--pc', color);
   button.classList.remove('taken');
@@ -1178,7 +1197,16 @@ function showTake(t, b) {
     button.classList.toggle('taken', game.taken.includes(button.dataset.id));
   };
   const row = $('players').querySelector(`[data-id="${p.id}"]`);
+  // 札が届いてから順位表を並べ替え、スコアを増やす
+  const land = () => {
+    if (holdPlayers === t) {
+      holdPlayers = null;
+      renderPlayers(game);
+    }
+    pulse();
+  };
   const pulse = () => {
+    const row = $('players').querySelector(`[data-id="${p.id}"]`);
     const score = row?.querySelector('.score');
     if (!score || still()) return;
     score.animate(
@@ -1205,6 +1233,8 @@ function showTake(t, b) {
     setTimeout(hide, 1200);
     return;
   }
+  holdPlayers = t;
+  setTimeout(() => holdPlayers === t && land(), 2500);
   button.animate(
     [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }],
     {
@@ -1215,7 +1245,10 @@ function showTake(t, b) {
   setTimeout(() => {
     const from = button.getBoundingClientRect(),
       target = (row?.querySelector('.chip') || row)?.getBoundingClientRect();
-    if (!target || !from.width || !button.isConnected) return hide();
+    if (!target || !from.width || !button.isConnected) {
+      hide();
+      return land();
+    }
     const clone = button.cloneNode(true);
     clone.removeAttribute('id');
     clone.className = 'fly-card';
@@ -1249,7 +1282,7 @@ function showTake(t, b) {
       { duration: 700, easing: 'cubic-bezier(.5,0,.3,1)' },
     ).onfinish = () => {
       clone.remove();
-      pulse();
+      land();
     };
   }, 450);
 }
@@ -1266,6 +1299,7 @@ function renderResults(b) {
   p.textContent = `最多 ${max}枚${b.reason === 'expired' ? '・有効期限切れ' : ''}・招待URLと対戦データは削除されました`;
   const list = document.createElement('ol');
   list.className = 'ranking';
+  list.dataset.count = b.players.length > 8 ? 'many' : '';
   const sorted = [...b.players].sort((a, b) => b.score - a.score);
   sorted.forEach((x, i) => {
     const li = document.createElement('li'),
@@ -1280,7 +1314,7 @@ function renderResults(b) {
     name.textContent = x.id === playerId ? `${x.name}（あなた）` : x.name;
     const score = document.createElement('b');
     score.textContent = `${x.score}枚`;
-    li.append(r, name, score);
+    li.append(chipFor(x.id), r, name, score);
     if (li.className) {
       const icon = document.createElement('span');
       icon.className = 'material-symbols-outlined trophy';
@@ -1314,7 +1348,8 @@ function renderGame(b) {
   $('start-game').hidden = !(me?.host && b.phase === 'lobby');
   $('end-game').hidden = !(me?.host && b.phase !== 'ended');
   $('invite-row').hidden = b.phase !== 'lobby';
-  renderPlayers(b);
+  const take = b.lastTake ? `${b.lastTake.round}:${b.lastTake.at}` : '',
+    newTake = !first && take && take !== seenTake;
   const titles = {
     lobby: ['待機中', 'みんなを待っています', '準備はいい？', 'みんなの準備ができたらスタート'],
     memorize: ['記憶タイム', '札の場所を覚えよう', '記憶タイム', '札は対戦中も同じ場所に並びます'],
@@ -1332,22 +1367,22 @@ function renderGame(b) {
     ],
   };
   const t = titles[b.phase];
-  $('game-phase').textContent = t[0];
-  $('game-title').textContent = t[1];
+  setText('game-phase', t[0]);
+  setText('game-title', t[1]);
   const fresh = lastRound !== b.round || !b.prompt;
   if (fresh && b.prompt) flipYomi(true, true);
-  $('prompt-label').textContent = t[2];
-  $('prompt-text').textContent = t[3];
+  setText('prompt-label', t[2]);
+  setText('prompt-text', t[3]);
   const len = t[3].length;
   $('prompt-text').className = len > 70 ? 'len-l' : len > 30 ? 'len-m' : '';
-  $('yomi-back-label').textContent =
-    b.phase === 'play' ? '次の読み札' : b.phase === 'ended' ? t[2] : t[3];
+  setText('yomi-back-label', b.phase === 'play' ? '次の読み札' : b.phase === 'ended' ? t[2] : t[3]);
   $('replay').hidden = !(b.phase === 'play' && b.prompt);
-  $('prompt-credit').textContent = b.prompt?.credit || '';
+  setText('prompt-credit', b.prompt?.credit || '');
   const board = $('board');
   if (board.dataset.room !== roomId) {
     board.replaceChildren();
     board.dataset.room = roomId;
+    $('game').classList.toggle('big-deck', b.board.length > 30);
     for (const c of b.board) {
       const button = document.createElement('button');
       button.dataset.id = c.id;
@@ -1359,6 +1394,7 @@ function renderGame(b) {
       label.textContent = c.kana;
       button.append(image, label);
       button.onclick = () => {
+        if (button.getAttribute('aria-disabled') === 'true') return;
         tapped = button;
         send({ type: 'tap', card: c.id, round: game.round });
       };
@@ -1366,18 +1402,31 @@ function renderGame(b) {
     }
     requestAnimationFrame(fitBoard);
   }
-  for (const button of board.children) {
-    if (!button.classList.contains('took'))
-      button.classList.toggle('taken', b.taken.includes(button.dataset.id));
-    button.disabled = b.phase !== 'play' || !b.prompt || b.taken.includes(button.dataset.id);
+  // 読み札の合間は aria-disabled にしてフォーカスを保つ。とられた札だけ本当に無効にする
+  let lost = null;
+  const buttons = [...board.children];
+  for (const button of buttons) {
+    const gone = b.taken.includes(button.dataset.id);
+    if (!button.classList.contains('took')) button.classList.toggle('taken', gone);
+    if (gone && document.activeElement === button) lost = button;
+    button.disabled = gone;
+    button.setAttribute('aria-disabled', String(!gone && (b.phase !== 'play' || !b.prompt)));
   }
-  const take = b.lastTake ? `${b.lastTake.round}:${b.lastTake.at}` : '';
+  if (lost) {
+    const i = buttons.indexOf(lost),
+      next = buttons
+        .filter((x) => !x.disabled)
+        .sort((x, y) => Math.abs(buttons.indexOf(x) - i) - Math.abs(buttons.indexOf(y) - i))[0];
+    next?.focus({ preventScroll: true });
+  }
   if (first) seenTake = take;
-  else if (take && take !== seenTake) {
+  else if (newTake) {
     seenTake = take;
     showTake(b.lastTake, b);
   }
+  if (!holdPlayers) renderPlayers(b);
   if (fresh) {
+    if (lastRound !== b.round) setText('game-message', '');
     lastRound = b.round;
     stopSound();
     if (b.prompt) {
@@ -1398,15 +1447,18 @@ setInterval(() => {
   const seconds = Math.max(0, Math.ceil((end - now) / 1000));
   // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す
   const clock = game.phase === 'memorize' || (game.phase === 'play' && game.gameEnd);
-  $('timer').textContent =
+  $('timer').classList.toggle('wide-text', !clock && game.phase !== 'ended');
+  setText(
+    'timer',
     game.phase === 'ended'
       ? '終了'
       : clock
         ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
         : game.phase === 'play'
           ? `残り ${game.board.length - game.taken.length}枚`
-          : `招待URLはあと${Math.ceil(seconds / 60)}分有効`;
-  $('yomi-count').textContent = game.phase === 'memorize' ? String(seconds) : '';
+          : `招待URLはあと${Math.ceil(seconds / 60)}分有効`,
+  );
+  setText('yomi-count', game.phase === 'memorize' ? String(seconds) : '');
 }, 250);
 $('voicevox').onchange = () => {
   const v = voices.find((v) => v.uuid === $('voicevox').value);

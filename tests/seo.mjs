@@ -113,7 +113,7 @@ try {
     metadata.structured['@graph'].map((x) => x['@type']),
     ['WebSite', 'WebApplication'],
   );
-  assert.equal(await page.locator('#faq details').count(), 6);
+  assert.equal(await page.locator('#faq details').count(), 7);
   await page.locator('#faq summary').first().click();
   assert.equal(await page.locator('#faq details').first().getAttribute('open'), '');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

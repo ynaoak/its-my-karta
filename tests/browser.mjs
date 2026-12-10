@@ -126,13 +126,55 @@ try {
   await streamer.locator('#create-room').click();
   await streamer.locator('#start-game').waitFor({ state: 'visible' });
   const listener = await page();
-  await listener.goto(await streamer.locator('#invite').inputValue());
+  await listener.setViewportSize({ width: 375, height: 700 });
+  const invite2 = await streamer.locator('#invite').inputValue();
+  await listener.goto(invite2 + '&view=stream');
   await listener.evaluate(() => localStorage.setItem('karuta-stream', '1'));
   await listener.reload();
   await listener.locator('#player-name').fill('リスナー');
   await listener.locator('#join-room').click();
-  await listener.locator('body.stream-mode #stream-toggle[aria-pressed="true"]').waitFor();
+  await listener.locator('#game').waitFor({ state: 'visible' });
+  // 狭い画面では保存済みの設定や ?view=stream があっても配信画面にしない
+  assert.equal(
+    await listener.evaluate(() => document.body.classList.contains('stream-mode')),
+    false,
+  );
+  assert.equal(await listener.locator('#stream-toggle').isHidden(), true);
   await streamer.locator('#players').getByText('リスナー').waitFor();
+  const bots = await page();
+  await bots.goto(base + '/nope');
+  await bots.evaluate(async (room) => {
+    window.bots = [];
+    for (let i = 1; i <= 10; i++) {
+      const r = await fetch(`/api/rooms/${room}/join`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `ながいなまえのさんかしゃ${i}` }),
+      });
+      const b = await r.json();
+      const ws = new WebSocket(
+        `${location.origin.replace('http', 'ws')}/api/rooms/${room}/ws?ticket=${b.ticket}`,
+      );
+      await new Promise((ok, ng) => ((ws.onopen = ok), (ws.onerror = ng)));
+      window.bots.push(ws);
+    }
+  }, new URL(invite2).searchParams.get('room'));
+  await streamer.locator('#players .player').nth(11).waitFor();
+  const inView = (sel) =>
+    streamer.evaluate(
+      (sel) =>
+        [...document.querySelectorAll(sel)].every((e) => {
+          const r = e.getBoundingClientRect();
+          return (
+            r.width > 0 &&
+            r.top >= 0 &&
+            r.left >= 0 &&
+            r.bottom <= innerHeight &&
+            r.right <= innerWidth
+          );
+        }),
+      sel,
+    );
   assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
   await streamer.locator('#stream-toggle').click();
   assert.equal(
@@ -149,6 +191,8 @@ try {
     [720, 720],
   );
   assert.equal(await streamer.locator('#yomi-flip.is-back').count(), 1);
+  assert.equal(await streamer.locator('#players .player').count(), 12);
+  assert.equal(await inView('#players .player, #timer, .game-head h2'), true);
   await streamer.locator('#start-game').click();
   for (const round of [1, 2]) {
     await streamer.locator('#replay').waitFor({ state: 'visible' });
@@ -159,6 +203,15 @@ try {
     assert.equal(await streamer.locator('.yomi-front #prompt-text').isVisible(), true);
     const last = await streamer.locator('#board button').last().boundingBox();
     assert.ok(last.y + last.height <= 720 && last.x + last.width <= 1280);
+    assert.equal(await inView('#players .player'), true);
+    if (round === 2) {
+      // 前の読み札で札を押した人のフォーカスが残り、お手つき表示は消えている
+      assert.equal(
+        await listener.evaluate(() => !!document.activeElement?.closest('#board')),
+        true,
+      );
+      assert.equal(await listener.locator('#game-message').innerText(), '');
+    }
     if (round === 1) {
       const wrong = Object.values(words).find((x) => x !== k);
       await listener.getByRole('button', { name: wrong + 'の札', exact: true }).click();
@@ -180,9 +233,14 @@ try {
       .locator('#take-toast')
       .filter({ hasText: `あなたが『${k}』` })
       .waitFor();
+    const toastBox = await listener.locator('#take-toast').boundingBox();
+    assert.ok(toastBox.x >= 0 && toastBox.x + toastBox.width <= 375, JSON.stringify(toastBox));
+    assert.ok(toastBox.height < 120, JSON.stringify(toastBox));
   }
   await streamer.locator('#results').waitFor({ state: 'visible' });
-  assert.equal(await streamer.locator('#results .ranking li').count(), 2);
+  assert.equal(await streamer.locator('#results .ranking li').count(), 12);
+  await streamer.waitForTimeout(400);
+  assert.equal(await inView('#results h2, #results .ranking li'), true);
   assert.match(
     await streamer.locator('#results .ranking li.win').innerText(),
     /1位[\s\S]*リスナー[\s\S]*2枚/,
@@ -194,6 +252,9 @@ try {
     false,
   );
   assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
+  await listener.setViewportSize({ width: 1280, height: 720 });
+  await listener.locator('body.stream-mode #stream-toggle[aria-pressed="true"]').waitFor();
+  await bots.close();
   checks++;
   await host.locator('#editor-tab').click();
   await host.locator('#logout').click();
