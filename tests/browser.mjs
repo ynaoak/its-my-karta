@@ -34,6 +34,26 @@ try {
   await host.getByText('テスト利用者', { exact: true }).waitFor();
   assert.equal(await host.locator('#card-text').inputValue(), '');
   checks++;
+  assert.equal(await host.getByRole('tablist').count(), 1);
+  assert.equal(await host.getByRole('tab').count(), 2);
+  assert.equal(await host.locator('#editor-tab').getAttribute('aria-controls'), 'editor-screen');
+  assert.equal(await host.locator('#editor-screen').getAttribute('role'), 'tabpanel');
+  await host.locator('#editor-tab').focus();
+  await host.keyboard.press('ArrowRight');
+  assert.equal(await host.locator('#play-tab').getAttribute('aria-selected'), 'true');
+  assert.equal(await host.locator('#play-tab').evaluate((e) => e === document.activeElement), true);
+  await host.locator('#play-screen').waitFor({ state: 'visible' });
+  await host.keyboard.press('ArrowLeft');
+  assert.equal(await host.locator('#editor-tab').getAttribute('aria-selected'), 'true');
+  await host.locator('#editor-screen').waitFor({ state: 'visible' });
+  assert.equal(
+    await host
+      .locator('#play-tab')
+      .innerText()
+      .then((t) => t.includes('対戦・紙で遊ぶ')),
+    true,
+  );
+  checks++;
   await host.locator('#demo').click();
   await host.locator('#deck-title').fill('ブラウザ保存かるた');
   await host.locator('#save-cloud').click();
@@ -113,9 +133,22 @@ try {
   for (let i = 0; i < 5; i++) await paper.locator('#table-next').click();
   await paper.getByText('すべての札を読みました').waitFor();
   await paper.locator('#table-restart').waitFor({ state: 'visible' });
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-restart');
   checks++;
   await paper.locator('#table-print').click();
   await paper.locator('#print-sheet').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('#print-sheet').getAttribute('role'), 'dialog');
+  assert.equal(await paper.locator('#print-sheet').getAttribute('aria-modal'), 'true');
+  assert.equal(
+    await paper.evaluate(() =>
+      ['header', 'main', 'footer'].every((t) => document.querySelector(t).inert),
+    ),
+    true,
+  );
+  assert.equal(
+    await paper.evaluate(() => document.activeElement?.closest('#print-sheet') !== null),
+    true,
+  );
   assert.equal(await paper.locator('.pcard.torifuda').count(), 5);
   assert.equal(await paper.locator('.pcard.yomifuda').count(), 5);
   await paper.evaluate(() => {
@@ -127,6 +160,13 @@ try {
   await paper.waitForFunction(() => window.__printed === true);
   await paper.locator('#print-close').click();
   await paper.locator('#print-sheet').waitFor({ state: 'hidden' });
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-print');
+  assert.equal(
+    await paper.evaluate(() =>
+      ['header', 'main', 'footer'].every((t) => !document.querySelector(t).inert),
+    ),
+    true,
+  );
   checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });

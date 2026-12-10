@@ -174,9 +174,19 @@ function switchTab(play) {
   $('play-screen').hidden = !play;
   $('editor-tab').setAttribute('aria-selected', String(!play));
   $('play-tab').setAttribute('aria-selected', String(play));
+  $('editor-tab').tabIndex = play ? -1 : 0;
+  $('play-tab').tabIndex = play ? 0 : -1;
 }
 $('editor-tab').onclick = () => switchTab(false);
 $('play-tab').onclick = () => switchTab(true);
+for (const tab of [$('editor-tab'), $('play-tab')])
+  tab.addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const play = e.key === 'Home' ? false : e.key === 'End' ? true : tab !== $('play-tab');
+    switchTab(play);
+    $(play ? 'play-tab' : 'editor-tab').focus();
+  });
 function openStudio(play) {
   switchTab(play);
   const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -746,6 +756,7 @@ function unsavedNote() {
 }
 const NO_CARDS = '印刷できる札がありません。札を保存してください。';
 let printOpener = null;
+const behindPrint = () => document.querySelectorAll('body > header, body > main, body > footer');
 function sheetCard(c, kind) {
   const el = document.createElement('div'),
     kana = document.createElement('b');
@@ -763,6 +774,7 @@ function sheetCard(c, kind) {
   } else {
     const text = document.createElement('p');
     text.className = 'ptext';
+    if ([...c.text].length > 40) el.classList.add('long');
     text.textContent = c.text;
     el.append(kana, text);
   }
@@ -798,14 +810,16 @@ function openPrint(opener) {
       body.append(page);
     }
   printOpener = opener;
+  for (const el of behindPrint()) el.inert = true;
   $('print-sheet').hidden = false;
   document.body.classList.add('print-open');
   $('print-sheet').scrollTop = 0;
-  $('print-close').focus({ preventScroll: true });
+  $($('print-go').hidden ? 'print-close' : 'print-go').focus({ preventScroll: true });
 }
 function closePrint() {
   $('print-sheet').hidden = true;
   document.body.classList.remove('print-open');
+  for (const el of behindPrint()) el.inert = false;
   printOpener?.focus({ preventScroll: true });
 }
 async function printSheet() {
@@ -847,7 +861,7 @@ function renderTable() {
     ? 'すべての札を読みました'
     : $('table-show').checked
       ? c.text
-      : 'ことばは表示していません。音声を聞いて札を探します';
+      : 'ことばを隠しています。声を聞いて札を探してください。';
   $('table-credit').textContent = !done && c.credit ? c.credit : '';
 }
 function readTable() {
@@ -856,17 +870,46 @@ function readTable() {
   const t = table;
   speak(c, () => table === t && table.order[table.i] === c).catch(error);
 }
+let wakeLock = null;
+async function holdScreen() {
+  try {
+    if (wakeLock || document.visibilityState !== 'visible') return;
+    const lock = await navigator.wakeLock?.request('screen');
+    if (!lock) return;
+    if (!table || table.i >= table.order.length) return lock.release().catch(() => {});
+    wakeLock = lock;
+    lock.addEventListener('release', () => {
+      if (wakeLock === lock) wakeLock = null;
+    });
+  } catch {}
+}
+function releaseScreen() {
+  const lock = wakeLock;
+  wakeLock = null;
+  lock?.release().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') releaseScreen();
+  else if (table && table.i < table.order.length) holdScreen();
+});
 function startTable() {
   const cards = printable();
-  if (!cards.length) return notice(NO_CARDS);
+  if (!cards.length) {
+    $('table-status').textContent = NO_CARDS;
+    return;
+  }
   stopSound();
-  notice(unsavedNote());
+  $('table-status').textContent = unsavedNote();
   table = { order: shuffle(cards), i: 0 };
+  const restarted = document.activeElement === $('table-restart');
   renderTable();
+  if (restarted) $('table-next').focus({ preventScroll: true });
   readTable();
+  holdScreen();
 }
 function stopTable() {
   stopSound();
+  releaseScreen();
   table = null;
   $('table-reader').hidden = true;
   $('table-start').hidden = false;
@@ -878,6 +921,10 @@ $('table-next').onclick = () => {
   table.i++;
   renderTable();
   readTable();
+  if (table.i >= table.order.length) {
+    releaseScreen();
+    $('table-restart').focus({ preventScroll: true });
+  }
 };
 $('table-replay').onclick = readTable;
 $('table-stop').onclick = stopTable;

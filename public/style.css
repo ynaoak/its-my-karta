@@ -529,7 +529,7 @@ textarea {
   text-align: center;
   font-size: 31px;
   font-weight: 600;
-  color: #69745e;
+  color: var(--muted);
 }
 .image-box small {
   display: block;
@@ -799,6 +799,14 @@ hr {
 }
 .small-label select {
   padding: 7px 10px;
+}
+@media (max-width: 750px) {
+  .small-label {
+    font-size: 12px;
+  }
+  .small-label select {
+    font-size: 16px;
+  }
 }
 #results {
   background: var(--yellow);
@@ -1396,6 +1404,7 @@ footer nav a {
 .print-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, 52mm);
+  gap: 2mm;
   justify-content: start;
 }
 .pcard {
@@ -1413,7 +1422,8 @@ footer nav a {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  background: #f6f5ee;
 }
 .pkana {
   font-size: 30pt;
@@ -1429,20 +1439,34 @@ footer nav a {
   border-radius: 1mm;
 }
 .yomifuda {
+  display: flex;
+  flex-direction: column;
   padding: 4mm;
 }
 .yomifuda .pkana {
-  display: block;
+  flex: none;
+  align-self: flex-end;
   margin-bottom: 3mm;
-  text-align: right;
 }
 .ptext {
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  font-size: 11pt;
+  writing-mode: vertical-rl;
+  font-size: 14pt;
   line-height: 1.6;
   font-weight: 700;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.yomifuda.long .ptext {
+  font-size: 11pt;
+}
+.print-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
 }
 @page {
   size: A4;
@@ -1462,6 +1486,7 @@ footer nav a {
     background: white;
   }
   .print-bar,
+  .print-hint,
   #print-notice {
     display: none;
   }
@@ -1476,5 +1501,62 @@ footer nav a {
   }
   .print-grid {
     grid-template-columns: repeat(3, 52mm);
+    gap: 2mm;
   }
+}
+
+/* Header link, hero chip link, reader on phones. */
+.header-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+}
+.header-link {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.hero-features a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+.print-bar + .print-hint {
+  margin-top: 4px;
+}
+@media (max-width: 750px) {
+  .header-end {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .header-link {
+    font-size: 11px;
+  }
+  #table-reader .inline > .small-label {
+    max-width: none;
+  }
+}
+@media (max-width: 600px) {
+  #table-next {
+    width: 100%;
+    min-height: 56px;
+  }
+}
+@media (max-width: 370px) {
+  .header-link {
+    font-size: 10px;
+    white-space: normal;
+    text-align: right;
+  }
+}
+.table-status:empty {
+  display: none;
+}
+.table-status {
+  margin: 12px 0 0;
+  font-weight: 700;
 }

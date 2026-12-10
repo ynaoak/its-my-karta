@@ -7,7 +7,7 @@
     <title>VTuberのオリジナルかるた作成・オンライン対戦｜わたしのかるた</title>
     <meta
       name="description"
-      content="VTuberの名言やいつもの挨拶を、50音のオリジナルかるたに。好きな画像と録音音声で札をつくり、招待URLからリスナーと最大12人でオンライン対戦。推し活や参加型配信の企画に使えるブラウザゲームです。"
+      content="VTuberの名言やいつもの挨拶を、50音のオリジナルかるたに。好きな画像と録音音声で札をつくり、招待URLからリスナーと最大12人でオンライン対戦。印刷して紙のかるたとしても遊べます。推し活や参加型配信の企画に。"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://yondetotte.oshi-katsu.com/" />
@@ -32,7 +32,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="わたしのかるた — 配信の名言を、かるたに。VTuberの参加型配信のための札づくり"
+      content="わたしのかるた｜配信の名言を、かるたに。VTuberの参加型配信のための札づくり"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta
@@ -48,9 +48,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="stylesheet"
+      rel="preload"
+      as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+      onload="
+        this.onload = null;
+        this.rel = 'stylesheet';
+      "
     />
+    <noscript
+      ><link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
+    /></noscript>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -71,7 +81,7 @@
             "applicationCategory": "GameApplication",
             "operatingSystem": "Web",
             "browserRequirements": "JavaScript対応のブラウザが必要です",
-            "description": "VTuberの名言や挨拶、画像・録音音声で50音のオリジナルかるたを作成し、招待URLからリスナーと最大12人で対戦できるブラウザゲームです。",
+            "description": "VTuberの名言や挨拶、画像・録音音声で50音のオリジナルかるたを作成し、招待URLからリスナーと最大12人で対戦できるブラウザゲームです。札の印刷と、スマホが読み上げる読み上げ係モードで紙のかるたとしても遊べます。",
             "image": "https://yondetotte.oshi-katsu.com/og-image.png",
             "isPartOf": { "@id": "https://yondetotte.oshi-katsu.com/#website" }
           }
@@ -82,7 +92,7 @@
   </head>
   <body>
     <header>
-      <a class="brand" href="/" aria-label="わたしのかるた ホーム"
+      <a class="brand" href="/"
         ><img
           class="brand-mark"
           src="/favicon.svg"
@@ -91,17 +101,20 @@
           alt=""
         />わたしのかるた<small>配信かるた制作室</small></a
       >
-      <div id="auth">
-        <span id="auth-status">ログイン設定を確認中…</span
-        ><button id="login" hidden>ログイン</button
-        ><button id="logout" hidden class="quiet">ログアウト</button>
+      <div class="header-end">
+        <a class="header-link" href="/set/">紙のセット（事前登録）</a>
+        <div id="auth">
+          <span id="auth-status">ログイン設定を確認中…</span
+          ><button id="login" hidden>ログイン</button
+          ><button id="logout" hidden class="quiet">ログアウト</button>
+        </div>
       </div>
     </header>
     <main>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
           <p class="hero-kicker">VTuberの参加型配信に。</p>
-          <h1 id="hero-title">配信の名言を、<br />かるたに。</h1>
+          <h1 id="hero-title">配信の名言を<br />かるたに。</h1>
           <p class="hero-description">
             いつもの挨拶、忘れられないひと言。<br />画像と自分の声を添えて、リスナーと遊ぶ札をつくれます。
           </p>
@@ -113,7 +126,7 @@
             <li>参加者はログイン不要</li>
             <li>1対戦12人まで</li>
             <li>最大46枚</li>
-            <li>印刷して紙でも遊べる</li>
+            <li><a href="#paper">印刷して紙でも遊べる</a></li>
           </ul>
         </div>
         <figure class="hero-art">
@@ -133,15 +146,27 @@
           </div>
         </figure>
       </section>
-      <nav class="tabs" aria-label="画面切り替え">
-        <button id="editor-tab" aria-selected="true">
+      <nav class="tabs" role="tablist" aria-label="画面切り替え">
+        <button
+          id="editor-tab"
+          role="tab"
+          aria-selected="true"
+          aria-controls="editor-screen"
+          tabindex="0"
+        >
           <span class="tab-number">1</span> <strong>札をつくる</strong></button
-        ><button id="play-tab" aria-selected="false">
-          <span class="tab-number">2</span> <strong>対戦する・参加する</strong>
+        ><button
+          id="play-tab"
+          role="tab"
+          aria-selected="false"
+          aria-controls="play-screen"
+          tabindex="-1"
+        >
+          <span class="tab-number">2</span> <strong>対戦・紙で遊ぶ</strong>
         </button>
       </nav>
       <p id="notice" role="status" aria-live="polite"></p>
-      <div id="editor-screen">
+      <div id="editor-screen" role="tabpanel" aria-labelledby="editor-tab">
         <section class="section-head">
           <div>
             <h2>札をつくる</h2>
@@ -273,7 +298,7 @@
           </div>
         </section>
       </div>
-      <div id="play-screen" hidden>
+      <div id="play-screen" role="tabpanel" aria-labelledby="play-tab" hidden>
         <div class="play-setup">
           <section class="panel">
             <h2>対戦の準備</h2>
@@ -326,7 +351,7 @@
               <li>札をつくって、招待URLを送る。</li>
               <li>みんなが集まったら主催者がスタート。</li>
               <li>最初の時間で、札の場所を覚える。</li>
-              <li>ことばを聞いたら、札をいち早くタップ！</li>
+              <li>ことばを聞いたら、札をいち早くタップ。</li>
             </ol>
             <p class="muted">
               先着判定はサーバー到着順です。通信環境により差が出ることがあります。最大12人まで参加できます。
@@ -334,7 +359,7 @@
           </aside>
         </div>
         <section id="table-play" class="panel" aria-labelledby="table-play-title">
-          <h2 id="table-play-title">紙の札で遊ぶ（読み上げ係）</h2>
+          <h2 id="table-play-title">紙の札で遊ぶ（読み上げ係モード）</h2>
           <p class="muted">
             印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
           </p>
@@ -342,6 +367,7 @@
             <button id="table-start" class="primary">読み上げをはじめる</button
             ><button id="table-print" class="quiet">印刷シートを開く</button>
           </div>
+          <p id="table-status" class="table-status" role="status"></p>
           <div id="table-reader" hidden>
             <div class="inline">
               <label class="small-label"
@@ -418,7 +444,7 @@
       </div>
       <section id="about" class="site-guide" aria-labelledby="about-title">
         <p class="eyebrow">配信での使い方</p>
-        <h2 id="about-title">リスナーに伝わるひと言を、札にする。</h2>
+        <h2 id="about-title">リスナーに伝わるひと言を<br />札にする</h2>
         <p>
           「わたしのかるた」は、VTuberとリスナーの「好き」を持ち寄って遊べるブラウザゲームです。配信で生まれた名言、いつもの挨拶、お気に入りの絵や録音ボイスを50音の札に。招待URLを配って、参加型配信やファン同士の交流で楽しめます。
         </p>
@@ -447,7 +473,7 @@
         <p class="eyebrow">紙のかるたにする</p>
         <h2 id="paper-title">つくった札を印刷して<br />机を囲んで遊ぶ</h2>
         <p>
-          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台が読み上げ係になり、録音した声で札を読み上げます。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
+          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台を読み上げ係にする「読み上げ係モード」で、録音した声で札を読み上げます。声がない札は端末の音声で読みます。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
         </p>
         <p class="paper-links">
           <a class="button-link primary" href="/#table-play">読み上げ係モードを開く</a
@@ -505,11 +531,15 @@
         ><a href="/set/">物理かるたセット</a>
       </nav>
     </footer>
-    <section id="print-sheet" aria-label="印刷シート" hidden>
+    <section id="print-sheet" role="dialog" aria-modal="true" aria-labelledby="print-title" hidden>
+      <h2 id="print-title" class="visually-hidden">印刷シート</h2>
       <div class="print-bar">
         <button id="print-go" class="primary">印刷する</button
         ><button id="print-close" class="quiet">閉じる</button>
       </div>
+      <p class="print-hint">
+        印刷の倍率は100％にしてください。厚めの紙（はがき用紙など）がおすすめです。
+      </p>
       <p id="print-notice" role="status"></p>
       <div id="print-body"></div>
     </section>
