@@ -37,7 +37,7 @@ function persist() {
     localStorage.setItem(key(), JSON.stringify(draft));
   } catch {
     notice(
-      '端末の保存容量が不足しています。「この札を保存」でメディアをR2へ保存してから再試行してください',
+      '端末の保存容量が不足しています。「この札を保存」で画像と音声を保存してから再試行してください',
     );
   }
 }
@@ -61,6 +61,7 @@ function updateInputs() {
   $('audio-credit').value = e.credit || '';
   $('audio-state').textContent = e.audio ? '個別音声あり' : '個別音声なし';
   renderKana();
+  syncTable();
 }
 function renderKana() {
   for (const b of $('kana-grid').children) {
@@ -411,7 +412,7 @@ $('draw-use').onclick = () => {
   updateInputs();
   $('draw-area').hidden = true;
 };
-$('demo').onclick = () => {
+function makeDemo() {
   const examples = [
     ['あ', 'あさの ひかりで きょうも げんき', '☀', '#f3d883'],
     ['い', 'いちごを みんなで いただきます', '🍓', '#f2c3bc'],
@@ -437,7 +438,8 @@ $('demo').onclick = () => {
   persist();
   updateInputs();
   notice('おためしの札を作りました。ログインして保存・対戦できます');
-};
+}
+$('demo').onclick = makeDemo;
 async function listCloud(append = false) {
   signedIn();
   const gen = epoch;
@@ -487,7 +489,9 @@ async function listCloud(append = false) {
     del.textContent = '削除';
     del.onclick = () =>
       act(async () => {
-        if (!confirm(`「${d.title}」をクラウドから削除しますか？画像と音声はR2に残ります。`))
+        if (
+          !confirm(`「${d.title}」をクラウドから削除しますか？画像と音声は保存されたまま残ります。`)
+        )
           return;
         const gen = epoch;
         await api('/api/decks/' + d.id, {
@@ -548,7 +552,7 @@ $('export').onclick = () => {
   const url = URL.createObjectURL(blob),
     a = document.createElement('a');
   a.href = url;
-  a.download = 'karuta.json';
+  a.download = 'karuta.json'; // backup file
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 };
@@ -557,7 +561,7 @@ $('import').onchange = async (e) => {
   try {
     const f = e.target.files[0];
     if (!f) return;
-    if (f.size > 15_000_000) throw new Error('JSONが大きすぎます');
+    if (f.size > 15_000_000) throw new Error('ファイルが大きすぎます');
     const b = JSON.parse(await f.text());
     guarded(gen);
     if (
@@ -566,7 +570,7 @@ $('import').onchange = async (e) => {
       typeof b.title !== 'string' ||
       b.title.length > 80
     )
-      throw new Error('かるたJSONが不正です');
+      throw new Error('かるたのファイルの形式が正しくありません');
     const seen = new Set();
     for (const c of b.cards) {
       if (
@@ -594,7 +598,7 @@ $('import').onchange = async (e) => {
     draft = { title: b.title, cards: b.cards, edits: {}, active: null };
     persist();
     renderDraft();
-    notice('JSONを読み込みました');
+    notice('ファイルから読み込みました');
   } catch (e) {
     error(e);
   } finally {
@@ -754,7 +758,8 @@ function unsavedNote() {
   });
   return dirty ? '保存していない編集があります。「この札を保存」した札だけが対象です。' : '';
 }
-const NO_CARDS = '印刷できる札がありません。札を保存してください。';
+const NO_CARDS =
+  'まだ札がありません。おためしの札を5枚つくるか、札づくり画面で札を保存してください（保存には無料のログインが必要です）。';
 let printOpener = null;
 const behindPrint = () => document.querySelectorAll('body > header, body > main, body > footer');
 function sheetCard(c, kind) {
@@ -848,6 +853,15 @@ function shuffle(list) {
   }
   return a;
 }
+function syncTable() {
+  if (!$('table-empty')) return;
+  const none = !printable().length;
+  $('table-empty').hidden = !none;
+  $('table-start').disabled = none;
+  if (none) $('table-status').textContent = NO_CARDS;
+  else if (!table) $('table-status').textContent = '';
+}
+const motion = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 function renderTable() {
   const done = table.i >= table.order.length,
     c = table.order[table.i];
@@ -855,7 +869,9 @@ function renderTable() {
   $('table-start').hidden = true;
   $('table-next').hidden = $('table-replay').hidden = done;
   $('table-restart').hidden = !done;
+  $('table-prev').disabled = table.i === 0;
   $('table-progress').textContent = done ? '' : `${table.i + 1} / ${table.order.length} 枚目`;
+  $('table-announce').textContent = $('table-progress').textContent;
   $('table-kana').textContent = !done && $('table-show').checked ? c.kana : '';
   $('table-text').textContent = done
     ? 'すべての札を読みました'
@@ -895,15 +911,17 @@ document.addEventListener('visibilitychange', () => {
 function startTable() {
   const cards = printable();
   if (!cards.length) {
-    $('table-status').textContent = NO_CARDS;
+    syncTable();
     return;
   }
+  const refocus = [$('table-start'), $('table-restart')].includes(document.activeElement);
   stopSound();
   $('table-status').textContent = unsavedNote();
   table = { order: shuffle(cards), i: 0 };
-  const restarted = document.activeElement === $('table-restart');
+  $('table-empty').hidden = true;
   renderTable();
-  if (restarted) $('table-next').focus({ preventScroll: true });
+  if (refocus) $('table-next').focus({ preventScroll: true });
+  $('table-reader').scrollIntoView({ behavior: motion(), block: 'start' });
   readTable();
   holdScreen();
 }
@@ -913,6 +931,7 @@ function stopTable() {
   table = null;
   $('table-reader').hidden = true;
   $('table-start').hidden = false;
+  syncTable();
   $('table-start').focus({ preventScroll: true });
 }
 $('table-start').onclick = $('table-restart').onclick = startTable;
@@ -926,18 +945,43 @@ $('table-next').onclick = () => {
     $('table-restart').focus({ preventScroll: true });
   }
 };
+$('table-prev').onclick = () => {
+  if (!table || table.i === 0) return;
+  const wasDone = table.i >= table.order.length;
+  table.i--;
+  renderTable();
+  if (wasDone) {
+    $('table-next').focus({ preventScroll: true });
+    holdScreen();
+  }
+  readTable();
+};
 $('table-replay').onclick = readTable;
+$('table-demo').onclick = () => {
+  makeDemo();
+  syncTable();
+  $('table-start').focus({ preventScroll: true });
+};
+$('table-to-editor').onclick = () => openStudio(false);
 $('table-stop').onclick = stopTable;
 $('table-show').onchange = () => table && renderTable();
 function openTable() {
-  if (location.hash !== '#table-play') return;
   switchTab(true);
-  $('table-play').scrollIntoView({
-    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    block: 'start',
+  $('table-play').scrollIntoView({ behavior: motion(), block: 'start' });
+  const target = table ? $('table-next') : $('table-start').hidden ? null : $('table-start');
+  ($('table-start').disabled || !target ? $('table-play-title') : target).focus({
+    preventScroll: true,
   });
 }
-window.addEventListener('hashchange', openTable);
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a[href$="#table-play"]');
+  if (!a || a.pathname !== location.pathname) return;
+  e.preventDefault();
+  if (location.hash !== '#table-play') history.replaceState(null, '', '#table-play');
+  openTable();
+});
+window.addEventListener('hashchange', () => location.hash === '#table-play' && openTable());
+
 function renderGame(b) {
   game = b;
   clockSkew = b.serverNow - Date.now();
@@ -1086,7 +1130,7 @@ $('generate-local').onclick = () =>
       draft.edits[kana].credit = credit;
       persist();
       updateInputs();
-      notice('ブラウザ内で生成した音声をR2に保存しました');
+      notice('この端末でつくった音声を保存しました');
     } finally {
       $('cancel-local').hidden = true;
     }
@@ -1113,7 +1157,7 @@ async function authChanged() {
 }
 async function init() {
   restore();
-  openTable();
+  if (location.hash === '#table-play') openTable();
   const room = new URLSearchParams(location.search).get('room');
   if (room) {
     document.body.classList.add('room-view');
@@ -1124,8 +1168,10 @@ async function init() {
   try {
     const config = await api('/api/config');
     if (!config.clerkKey) {
-      $('auth-status').textContent = '管理者のClerk設定待ち';
-      notice('閲覧・おためし編集は可能です。クラウド保存と対戦作成にはClerkの設定が必要です');
+      $('auth-status').textContent = 'ログインの準備中';
+      notice(
+        '閲覧・おためし編集はできます。クラウド保存と対戦作成は、ログインの準備ができてからご利用ください',
+      );
     } else {
       clerk = await loadClerk(config);
       $('login').onclick = () => {
@@ -1144,13 +1190,10 @@ async function init() {
     const v = await api('/api/voicevox/voices');
     voices = v.voices;
     for (const voice of voices) $('voicevox').add(new Option(voice.name, voice.uuid));
-    $('generate-voicevox').disabled = !v.ready;
-    if (!v.ready) $('voice-terms').textContent = 'VOICEVOXエンジン未設定';
+    $('voicevox-box').hidden = !(v.ready && voices.length);
     const local = await api('/api/tts/config');
-    $('generate-local').disabled = !local.ready;
-    $('local-status').textContent = local.ready
-      ? 'WASM音声生成が利用可能です（初回は大容量のダウンロードがあります）'
-      : local.message;
+    $('generate-local').hidden = !local.ready;
+    $('local-status').textContent = local.ready ? '初回は大きなデータのダウンロードがあります' : '';
   } catch (e) {
     error(e);
     $('auth-status').textContent = '接続・設定を確認してください';

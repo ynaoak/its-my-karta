@@ -243,14 +243,18 @@
                 >音声のクレジット<input
                   id="audio-credit"
                   maxlength="500"
-                  placeholder="使用音声の指定クレジット" /></label
-              ><label
-                >VOICEVOX（管理者設定時のみ）<select id="voicevox">
-                  <option value="">音声を選択</option>
-                </select></label
-              ><button id="generate-voicevox" class="quiet">VOICEVOXで生成して紐づける</button>
-              <p id="voice-terms" class="muted"></p>
-              <button id="generate-local" class="quiet">ブラウザ内WASMで生成する</button
+                  placeholder="使用音声の指定クレジット"
+              /></label>
+              <div id="voicevox-box" hidden>
+                <label
+                  >VOICEVOXの声で読み上げ音声をつくる<select id="voicevox">
+                    <option value="">音声を選択</option>
+                  </select></label
+                ><button id="generate-voicevox" class="quiet">この声で生成して紐づける</button>
+                <p id="voice-terms" class="muted"></p>
+              </div>
+              <button id="generate-local" class="quiet" hidden>
+                この端末で読み上げ音声をつくる</button
               ><button id="cancel-local" class="quiet" hidden>生成を中止</button>
               <p id="local-status" class="muted"></p>
             </details>
@@ -287,9 +291,9 @@
           <div id="cloud-list"></div>
           <button id="more-cloud" class="quiet" hidden>さらに読み込む</button>
           <div class="inline import-row">
-            <button id="export" class="quiet">JSONを書き出す</button
+            <button id="export" class="quiet">ファイルに書き出す（バックアップ）</button
             ><label class="file-button quiet"
-              >JSONを読み込む<input
+              >ファイルから読み込む<input
                 id="import"
                 type="file"
                 accept="application/json,.json"
@@ -303,9 +307,7 @@
           <section class="panel">
             <h2>対戦の準備</h2>
             <p class="muted">編集中のかるたから対戦を作成します。参加する人はログイン不要です。</p>
-            <label
-              >名前<input id="player-name" maxlength="20" placeholder="配信者名・リスナー名"
-            /></label>
+            <label>名前<input id="player-name" maxlength="20" placeholder="ニックネーム" /></label>
             <div class="form-grid">
               <label
                 >覚える時間（分）<input
@@ -359,7 +361,7 @@
           </aside>
         </div>
         <section id="table-play" class="panel" aria-labelledby="table-play-title">
-          <h2 id="table-play-title">紙の札で遊ぶ（読み上げ係モード）</h2>
+          <h2 id="table-play-title" tabindex="-1">紙の札で遊ぶ（読み上げ係モード）</h2>
           <p class="muted">
             印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
           </p>
@@ -368,34 +370,43 @@
             ><button id="table-print" class="quiet">印刷シートを開く</button>
           </div>
           <p id="table-status" class="table-status" role="status"></p>
+          <div id="table-empty" class="inline" hidden>
+            <button id="table-demo" class="primary">おためしの札を5枚つくる</button
+            ><button id="table-to-editor" class="quiet">札づくり画面へ</button>
+          </div>
           <div id="table-reader" hidden>
-            <div class="inline">
-              <label class="small-label"
-                >読み上げ<select id="table-voice">
-                  <option value="">端末の標準音声</option>
-                </select></label
-              ><label class="small-label"
-                >速さ<select id="table-rate">
-                  <option value="0.85">ゆっくり</option>
-                  <option value="1" selected>ふつう</option>
-                  <option value="1.2">はやめ</option>
-                </select></label
-              ><label class="check-label"
-                ><input id="table-show" type="checkbox" checked />ことばを画面に表示する</label
-              >
-            </div>
-            <div class="prompt" aria-live="polite">
+            <p id="table-announce" class="visually-hidden" role="status" aria-live="polite"></p>
+            <div class="prompt" aria-live="off">
               <span id="table-progress"></span>
               <b id="table-kana" class="table-kana"></b>
               <p id="table-text"></p>
               <small id="table-credit"></small>
             </div>
-            <div class="inline">
+            <div class="inline table-controls">
               <button id="table-next" class="primary">次の札</button
+              ><button id="table-prev" class="quiet">前の札</button
               ><button id="table-replay" class="quiet">もう一度聞く</button
               ><button id="table-restart" class="primary" hidden>もう一度はじめる</button
               ><button id="table-stop" class="quiet">やめる</button>
             </div>
+            <details class="table-settings">
+              <summary>読み上げの設定</summary>
+              <div class="inline">
+                <label class="small-label"
+                  >読み上げ<select id="table-voice">
+                    <option value="">端末の標準音声</option>
+                  </select></label
+                ><label class="small-label"
+                  >速さ<select id="table-rate">
+                    <option value="0.85">ゆっくり</option>
+                    <option value="1" selected>ふつう</option>
+                    <option value="1.2">はやめ</option>
+                  </select></label
+                ><label class="check-label"
+                  ><input id="table-show" type="checkbox" checked />ことばを画面に表示する</label
+                >
+              </div>
+            </details>
           </div>
         </section>
         <section id="game" class="panel" hidden>
@@ -475,6 +486,7 @@
         <p>
           札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台を読み上げ係にする「読み上げ係モード」で、録音した声で札を読み上げます。声がない札は端末の音声が代わりに読むので、全部の札を録音する必要はありません。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
         </p>
+        <p>家族や教室、イベント用のかるたも同じ手順でつくれます。</p>
         <p class="paper-links">
           <a class="button-link primary" href="/#table-play">読み上げ係モードを開く</a
           ><a class="button-link quiet" href="/set/">物理かるたセットの事前登録</a>

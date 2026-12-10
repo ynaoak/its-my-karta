@@ -123,8 +123,15 @@ try {
   await paper.locator('#table-play').waitFor({ state: 'visible' });
   await paper.locator('#table-start').click();
   await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-next');
+  assert.equal(await paper.locator('#table-prev').isDisabled(), true);
   assert.equal((await paper.locator('#table-text').innerText()).length > 0, true);
   assert.equal((await paper.evaluate(() => window.__spoken)).length, 1);
+  await paper.locator('#table-next').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  await paper.locator('#table-prev').click();
+  await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal((await paper.evaluate(() => window.__spoken)).length, 3);
   await paper.locator('#table-next').click();
   await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
   await paper.locator('#table-stop').click();
@@ -167,6 +174,28 @@ try {
     ),
     true,
   );
+  checks++;
+  await paper
+    .locator('#print-close')
+    .click()
+    .catch(() => {});
+  await paper.locator('#editor-tab').click();
+  await paper.locator('#paper a[href$="#table-play"]').click();
+  await paper.locator('#play-screen').waitFor({ state: 'visible' });
+  assert.equal(await paper.locator('#editor-screen').isHidden(), true);
+  const empty = await page();
+  await empty.goto(base + '/#table-play');
+  await empty.locator('#table-demo').waitFor({ state: 'visible' });
+  assert.equal(await empty.locator('#table-start').isDisabled(), true);
+  assert.match(await empty.locator('#table-status').innerText(), /まだ札がありません/);
+  await empty.locator('#table-to-editor').click();
+  await empty.locator('#editor-screen').waitFor({ state: 'visible' });
+  await empty.locator('#paper a[href$="#table-play"]').click();
+  await empty.locator('#table-demo').click();
+  assert.equal(await empty.locator('#table-start').isEnabled(), true);
+  await empty.locator('#table-start').click();
+  await empty.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
+  assert.equal(await empty.locator('#table-status').innerText(), '');
   checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });

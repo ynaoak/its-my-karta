@@ -1560,3 +1560,76 @@ footer nav a {
   margin: 12px 0 0;
   font-weight: 700;
 }
+
+/* Round 2: readable small text, 44px targets, reader settings. */
+.brand small,
+#auth,
+.hero-features,
+.hero-art figcaption,
+.fuda-caption,
+.eyebrow,
+.muted,
+.kana-panel .full,
+.editor-heading > button,
+.image-box small,
+.deck-row small,
+.deck-row button,
+.prompt > span,
+.prompt small,
+.small-label,
+footer small {
+  font-size: 12px;
+}
+@media (max-width: 750px) {
+  .brand small,
+  #auth,
+  #auth button,
+  .hero-features,
+  .hero-art figcaption,
+  .fuda-caption,
+  .eyebrow,
+  .muted,
+  .kana-panel .full,
+  .editor-heading > button,
+  .image-box small,
+  .deck-row small,
+  .deck-row button,
+  .prompt > span,
+  .prompt small,
+  .small-label,
+  footer small,
+  .hero-kicker,
+  .tab-number,
+  .pill,
+  .kana-scroll-note,
+  .media-controls .file-button,
+  .hero-description,
+  .header-link {
+    font-size: 12px;
+  }
+}
+.header-link,
+.hero-features a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.table-settings {
+  margin-top: 8px;
+}
+.table-settings summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+/* 和文の見出し・リードを文節で折り返す */
+h1,
+h2,
+h3,
+.hero-description {
+  word-break: auto-phrase;
+  text-wrap: balance;
+}
