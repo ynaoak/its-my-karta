@@ -24,6 +24,7 @@ interface Room {
   round: number;
   nextAt: number;
   reason?: string;
+  lastTake?: { card: string; player: string; round: number; at: number };
 }
 export class KarutaRoom extends DurableObject<Env> {
   private room?: Room;
@@ -68,6 +69,7 @@ export class KarutaRoom extends DurableObject<Env> {
           )
         : null,
       reason: r.reason,
+      lastTake: r.lastTake ?? null,
     };
   }
   private send(ws: WebSocket, v: unknown) {
@@ -255,6 +257,7 @@ export class KarutaRoom extends DurableObject<Env> {
           );
           r.phase = 'memorize';
           r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
+          r.lastTake = undefined;
           await this.advance();
         } else if (b.type === 'end') {
           assert(p.host, '主催者のみ終了できます', 403);
@@ -276,6 +279,7 @@ export class KarutaRoom extends DurableObject<Env> {
           }
           r.taken.push(r.current);
           p.score++;
+          r.lastTake = { card: r.current, player: p.id, round: r.round, at: now };
           r.current = undefined;
           r.nextAt = now + 1500;
           if (r.taken.length === r.cards.length) {

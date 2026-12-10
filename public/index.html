@@ -415,7 +415,7 @@
           </div>
         </section>
         <section id="game" class="panel" hidden>
-          <div class="section-head">
+          <div class="section-head game-head">
             <div>
               <p id="game-phase" class="eyebrow">待機中</p>
               <h2 id="game-title">みんなを待っています</h2>
@@ -430,8 +430,9 @@
               コピー
             </button>
           </div>
-          <div class="inline">
-            <button id="start-game" class="primary" hidden>対戦スタート</button
+          <div class="inline game-controls">
+            <span class="stream-brand" aria-hidden="true">わたしのかるた</span
+            ><button id="start-game" class="primary" hidden>対戦スタート</button
             ><button id="end-game" class="quiet danger" hidden>対戦を終了</button
             ><button id="enable-sound" class="quiet">音声を有効にする</button
             ><label class="small-label"
@@ -444,18 +445,29 @@
                 <option value="1" selected>ふつう</option>
                 <option value="1.2">はやめ</option>
               </select></label
-            >
+            ><button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button>
           </div>
           <div id="players" class="players"></div>
-          <div class="prompt" aria-live="polite">
-            <span id="prompt-label">招待URLを共有しよう</span>
-            <p id="prompt-text">みんなの準備ができたらスタート</p>
-            <button id="replay" class="quiet" hidden>もう一度聞く</button
-            ><small id="prompt-credit"></small>
+          <div class="prompt yomi">
+            <div id="yomi-flip" class="yomi-flip">
+              <div class="yomi-face yomi-front" aria-live="polite">
+                <span id="prompt-label">招待URLを共有しよう</span>
+                <p id="prompt-text">みんなの準備ができたらスタート</p>
+                <small id="prompt-credit"></small>
+              </div>
+              <div class="yomi-face yomi-back" aria-hidden="true">
+                <span class="yomi-mark">読</span>
+                <b id="yomi-count" class="yomi-count"></b>
+                <span id="yomi-back-label">みんなの準備ができたらスタート</span>
+              </div>
+            </div>
+            <button id="replay" class="quiet" hidden>もう一度聞く</button>
           </div>
           <div id="board" class="board"></div>
           <p id="game-message" role="status"></p>
           <div id="results" hidden></div>
+          <p id="take-live" class="visually-hidden" aria-live="polite"></p>
+          <div id="take-toast" class="take-toast" aria-hidden="true" hidden></div>
         </section>
       </div>
       <section id="about" class="site-guide" aria-labelledby="about-title">

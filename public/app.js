@@ -655,6 +655,8 @@ async function joinRoom(id) {
   playerId = b.playerId;
   roomId = id;
   lastRound = -1;
+  seenTake = undefined;
+  playersSig = '';
   const url = new URL(`/api/rooms/${id}/ws`, location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('ticket', b.ticket);
@@ -662,7 +664,14 @@ async function joinRoom(id) {
   socket.onmessage = (e) => {
     const b = JSON.parse(e.data);
     if (b.type === 'state') renderGame(b);
-    else if (b.type === 'miss' || b.type === 'error') $('game-message').textContent = b.message;
+    else if (b.type === 'miss' || b.type === 'error') {
+      $('game-message').textContent = b.message;
+      if (b.type === 'miss' && tapped && !still())
+        tapped.animate(
+          [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
+          { duration: 360, easing: 'ease-out' },
+        );
+    }
   };
   socket.onclose = () => {
     stopSound();
@@ -672,6 +681,7 @@ async function joinRoom(id) {
   };
   socket.onerror = () => notice('対戦に接続できません。期限や接続を確認してください');
   $('game').hidden = false;
+  if (streamPref) setStream(true, false);
   $('invite').value = `${location.origin}/?room=${id}`;
   history.replaceState(null, '', `?room=${id}`);
   document.body.classList.add('room-view');
@@ -1013,7 +1023,290 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('hashchange', () => location.hash === '#table-play' && openTable());
 
+const PALETTE = [
+  '#b3261e',
+  '#1a5fa8',
+  '#24753f',
+  '#6d42a8',
+  '#a94f00',
+  '#0f716e',
+  '#a02a6e',
+  '#4f5c16',
+];
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let seenTake, takeTimer, playersSig, tapped, streamPref;
+try {
+  streamPref = localStorage.getItem('karuta-stream') === '1';
+} catch {}
+const colorOf = (id) =>
+  PALETTE[
+    Math.max(
+      0,
+      game?.players.findIndex((p) => p.id === id),
+    ) % 8
+  ];
+const who = (p) => (p.id === playerId ? 'あなた' : `${p.name}さん`);
+function icons() {
+  if ($('icon-font')) return;
+  const link = document.createElement('link');
+  link.id = 'icon-font';
+  link.rel = 'stylesheet';
+  link.href =
+    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=emoji_events&display=block';
+  link.onload = () =>
+    document.fonts
+      .load('48px "Material Symbols Outlined"', 'emoji_events')
+      .then((f) => f.length && document.body.classList.add('icons-ready'))
+      .catch(() => {});
+  document.head.append(link);
+}
+function setStream(on, fullscreen = true) {
+  const was = document.body.classList.contains('stream-mode');
+  document.body.classList.toggle('stream-mode', on);
+  $('stream-toggle').setAttribute('aria-pressed', String(on));
+  $('stream-toggle').textContent = on ? '通常画面に戻る' : '配信画面にする';
+  streamPref = on;
+  try {
+    localStorage.setItem('karuta-stream', on ? '1' : '0');
+  } catch {}
+  if (on) icons();
+  if (on && fullscreen && !document.fullscreenElement)
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  if (was !== on) requestAnimationFrame(fitBoard);
+}
+$('stream-toggle').onclick = () => setStream(!document.body.classList.contains('stream-mode'));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('stream-mode')) setStream(false);
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && document.body.classList.contains('stream-mode'))
+    setStream(false);
+});
+function fitBoard() {
+  const board = $('board'),
+    n = board.children.length;
+  if (!document.body.classList.contains('stream-mode') || !n) {
+    board.style.removeProperty('--cols');
+    board.style.removeProperty('--card-w');
+    return;
+  }
+  const { width: W, height: H } = board.getBoundingClientRect(),
+    gap = parseFloat(getComputedStyle(board).gap) || 0;
+  let best = [1, 0];
+  for (let cols = 1; cols <= n; cols++) {
+    const rows = Math.ceil(n / cols),
+      w = Math.min((W - gap * (cols - 1)) / cols, ((H - gap * (rows - 1)) / rows) * 0.8);
+    if (w > best[1]) best = [cols, w];
+  }
+  board.style.setProperty('--cols', best[0]);
+  board.style.setProperty('--card-w', Math.floor(best[1]) + 'px');
+}
+new ResizeObserver(() => fitBoard()).observe($('board').parentElement);
+function flipYomi(back, instant) {
+  const flip = $('yomi-flip');
+  if (instant || still()) {
+    flip.classList.add('no-anim');
+    flip.classList.toggle('is-back', back);
+    flip.offsetWidth;
+    flip.classList.remove('no-anim');
+  } else flip.classList.toggle('is-back', back);
+}
+function renderPlayers(b) {
+  const sorted = [...b.players].sort((a, b) => b.score - a.score),
+    sig = JSON.stringify([playerId, sorted]);
+  if (sig === playersSig) return;
+  playersSig = sig;
+  $('players').replaceChildren();
+  for (const p of sorted) {
+    const el = document.createElement('span');
+    el.className = 'player' + (p.id === playerId ? ' me' : '');
+    el.dataset.id = p.id;
+    el.style.setProperty('--pc', colorOf(p.id));
+    const chip = document.createElement('i');
+    chip.className = 'chip';
+    const name = document.createElement('span');
+    name.className = 'player-name';
+    name.textContent = `${p.host ? '♛ ' : ''}${p.name}${p.connected ? '' : '（切断）'}`;
+    const score = document.createElement('b');
+    score.className = 'score';
+    score.textContent = `${p.score}枚`;
+    el.append(chip, name, score);
+    $('players').append(el);
+  }
+}
+function showTake(t, b) {
+  const p = b.players.find((x) => x.id === t.player),
+    card = b.board.find((c) => c.id === t.card),
+    button = $('board').querySelector(`[data-id="${t.card}"]`);
+  if (!p || !card) return;
+  const color = colorOf(p.id),
+    message = `${who(p)}が『${card.kana}』の札をとった！`;
+  $('take-live').textContent = message;
+  const toast = $('take-toast');
+  toast.textContent = message;
+  toast.style.setProperty('--pc', color);
+  toast.hidden = false;
+  toast.getAnimations().forEach((a) => a.cancel());
+  toast.animate(
+    still()
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [
+          { opacity: 0, transform: 'translate(-50%, -12px) scale(0.92)' },
+          { opacity: 1, transform: 'translate(-50%, 0) scale(1)' },
+        ],
+    { duration: still() ? 120 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' },
+  );
+  clearTimeout(takeTimer);
+  takeTimer = setTimeout(() => {
+    toast.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150 }).onfinish = () => {
+      toast.hidden = true;
+    };
+  }, 1800);
+  if (!button) return;
+  button.querySelector('.take-badge')?.remove();
+  const badge = document.createElement('span');
+  badge.className = 'take-badge';
+  badge.textContent = who(p);
+  button.append(badge);
+  button.style.setProperty('--pc', color);
+  button.classList.remove('taken');
+  button.classList.add('took');
+  const hide = () => {
+    button.classList.remove('took');
+    badge.remove();
+    button.classList.toggle('taken', game.taken.includes(button.dataset.id));
+  };
+  const row = $('players').querySelector(`[data-id="${p.id}"]`);
+  const pulse = () => {
+    const score = row?.querySelector('.score');
+    if (!score || still()) return;
+    score.animate(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(1)' }],
+      {
+        duration: 420,
+        easing: 'cubic-bezier(.2,.8,.2,1)',
+      },
+    );
+    const plus = document.createElement('span');
+    plus.className = 'plus-one';
+    plus.textContent = '+1';
+    row.append(plus);
+    plus.animate(
+      [
+        { opacity: 0, transform: 'translateY(6px)' },
+        { opacity: 1, transform: 'translateY(-6px)', offset: 0.25 },
+        { opacity: 0, transform: 'translateY(-28px)' },
+      ],
+      { duration: 900, easing: 'ease-out' },
+    ).onfinish = () => plus.remove();
+  };
+  if (still()) {
+    setTimeout(hide, 1200);
+    return;
+  }
+  button.animate(
+    [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }],
+    {
+      duration: 320,
+      easing: 'cubic-bezier(.2,.8,.2,1)',
+    },
+  );
+  setTimeout(() => {
+    const from = button.getBoundingClientRect(),
+      target = (row?.querySelector('.chip') || row)?.getBoundingClientRect();
+    if (!target || !from.width || !button.isConnected) return hide();
+    const clone = button.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.className = 'fly-card';
+    clone.setAttribute('aria-hidden', 'true');
+    clone.tabIndex = -1;
+    for (const sel of ['b', '.take-badge'])
+      clone.querySelector(sel).style.fontSize = getComputedStyle(
+        button.querySelector(sel),
+      ).fontSize;
+    Object.assign(clone.style, {
+      left: from.left + 'px',
+      top: from.top + 'px',
+      width: from.width + 'px',
+      height: from.height + 'px',
+    });
+    document.body.append(clone);
+    hide();
+    const dx = target.left + target.width / 2 - (from.left + from.width / 2),
+      dy = target.top + target.height / 2 - (from.top + from.height / 2),
+      scale = Math.max(0.12, Math.min(1, (target.height * 1.6) / from.height));
+    clone.animate(
+      [
+        { transform: 'translate(0, 0) scale(1)', opacity: 1 },
+        {
+          transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 40}px) scale(${(1 + scale) / 2})`,
+          opacity: 1,
+          offset: 0.5,
+        },
+        { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 0.2 },
+      ],
+      { duration: 700, easing: 'cubic-bezier(.5,0,.3,1)' },
+    ).onfinish = () => {
+      clone.remove();
+      pulse();
+    };
+  }, 450);
+}
+function renderResults(b) {
+  const results = $('results');
+  if (results.dataset.room === roomId) return;
+  results.dataset.room = roomId;
+  icons();
+  const max = Math.max(0, ...b.players.map((p) => p.score)),
+    winners = b.players.filter((p) => p.score === max);
+  const h = document.createElement('h2');
+  h.textContent = winners.map((p) => p.name).join(' ＆ ') + (max ? ' の勝ち！' : ' — 引き分け');
+  const p = document.createElement('p');
+  p.textContent = `最多 ${max}枚${b.reason === 'expired' ? '・有効期限切れ' : ''}・招待URLと対戦データは削除されました`;
+  const list = document.createElement('ol');
+  list.className = 'ranking';
+  const sorted = [...b.players].sort((a, b) => b.score - a.score);
+  sorted.forEach((x, i) => {
+    const li = document.createElement('li'),
+      rank = sorted.findIndex((y) => y.score === x.score) + 1;
+    li.className = max && x.score === max ? 'win' : '';
+    li.style.setProperty('--pc', colorOf(x.id));
+    const r = document.createElement('span');
+    r.className = 'rank';
+    r.textContent = `${rank}位`;
+    const name = document.createElement('span');
+    name.className = 'rank-name';
+    name.textContent = x.id === playerId ? `${x.name}（あなた）` : x.name;
+    const score = document.createElement('b');
+    score.textContent = `${x.score}枚`;
+    li.append(r, name, score);
+    if (li.className) {
+      const icon = document.createElement('span');
+      icon.className = 'material-symbols-outlined trophy';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = 'emoji_events';
+      r.prepend(icon);
+    }
+    list.append(li);
+    if (!still() && document.body.classList.contains('stream-mode'))
+      li.animate(
+        [
+          { opacity: 0, transform: 'translateY(18px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        {
+          duration: 420,
+          delay: 500 + (sorted.length - 1 - i) * 250,
+          easing: 'cubic-bezier(.2,.8,.2,1)',
+          fill: 'backwards',
+        },
+      );
+  });
+  results.replaceChildren(h, p, list);
+}
 function renderGame(b) {
+  const first = !game || seenTake === undefined;
   game = b;
   clockSkew = b.serverNow - Date.now();
   const me = b.players.find((p) => p.id === playerId);
@@ -1021,16 +1314,7 @@ function renderGame(b) {
   $('start-game').hidden = !(me?.host && b.phase === 'lobby');
   $('end-game').hidden = !(me?.host && b.phase !== 'ended');
   $('invite-row').hidden = b.phase !== 'lobby';
-  $('players').replaceChildren();
-  for (const p of [...b.players].sort((a, b) => b.score - a.score)) {
-    const el = document.createElement('span');
-    el.className = 'player' + (p.id === playerId ? ' me' : '');
-    el.textContent = `${p.host ? '♛ ' : ''}${p.name}${p.connected ? '' : '（切断）'}`;
-    const score = document.createElement('b');
-    score.textContent = `${p.score}枚`;
-    el.append(score);
-    $('players').append(el);
-  }
+  renderPlayers(b);
   const titles = {
     lobby: ['待機中', 'みんなを待っています', '準備はいい？', 'みんなの準備ができたらスタート'],
     memorize: ['記憶タイム', '札の場所を覚えよう', '記憶タイム', '札は対戦中も同じ場所に並びます'],
@@ -1050,8 +1334,14 @@ function renderGame(b) {
   const t = titles[b.phase];
   $('game-phase').textContent = t[0];
   $('game-title').textContent = t[1];
+  const fresh = lastRound !== b.round || !b.prompt;
+  if (fresh && b.prompt) flipYomi(true, true);
   $('prompt-label').textContent = t[2];
   $('prompt-text').textContent = t[3];
+  const len = t[3].length;
+  $('prompt-text').className = len > 70 ? 'len-l' : len > 30 ? 'len-m' : '';
+  $('yomi-back-label').textContent =
+    b.phase === 'play' ? '次の読み札' : b.phase === 'ended' ? t[2] : t[3];
   $('replay').hidden = !(b.phase === 'play' && b.prompt);
   $('prompt-credit').textContent = b.prompt?.credit || '';
   const board = $('board');
@@ -1068,28 +1358,36 @@ function renderGame(b) {
       const label = document.createElement('b');
       label.textContent = c.kana;
       button.append(image, label);
-      button.onclick = () => send({ type: 'tap', card: c.id, round: game.round });
+      button.onclick = () => {
+        tapped = button;
+        send({ type: 'tap', card: c.id, round: game.round });
+      };
       board.append(button);
     }
+    requestAnimationFrame(fitBoard);
   }
   for (const button of board.children) {
-    button.classList.toggle('taken', b.taken.includes(button.dataset.id));
+    if (!button.classList.contains('took'))
+      button.classList.toggle('taken', b.taken.includes(button.dataset.id));
     button.disabled = b.phase !== 'play' || !b.prompt || b.taken.includes(button.dataset.id);
   }
-  if (lastRound !== b.round || !b.prompt) {
+  const take = b.lastTake ? `${b.lastTake.round}:${b.lastTake.at}` : '';
+  if (first) seenTake = take;
+  else if (take && take !== seenTake) {
+    seenTake = take;
+    showTake(b.lastTake, b);
+  }
+  if (fresh) {
     lastRound = b.round;
     stopSound();
-    if (b.prompt) readPrompt();
+    if (b.prompt) {
+      requestAnimationFrame(() => flipYomi(false));
+      readPrompt();
+    } else flipYomi(true, first);
   }
   $('results').hidden = b.phase !== 'ended';
   if (b.phase === 'ended') {
-    const max = Math.max(0, ...b.players.map((p) => p.score)),
-      winners = b.players.filter((p) => p.score === max);
-    const h = document.createElement('h2');
-    h.textContent = winners.map((p) => p.name).join(' ＆ ') + (max ? ' の勝ち！' : ' — 引き分け');
-    const p = document.createElement('p');
-    p.textContent = `最多 ${max}枚${b.reason === 'expired' ? '・有効期限切れ' : ''}`;
-    $('results').replaceChildren(h, p);
+    renderResults(b);
     stopSound();
   }
 }
@@ -1102,6 +1400,7 @@ setInterval(() => {
     game.phase === 'ended'
       ? '終了'
       : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  $('yomi-count').textContent = game.phase === 'memorize' ? String(seconds) : '';
 }, 250);
 $('voicevox').onchange = () => {
   const v = voices.find((v) => v.uuid === $('voicevox').value);
@@ -1199,7 +1498,9 @@ async function init() {
         { once: true },
       );
   }
-  const room = new URLSearchParams(location.search).get('room');
+  const params = new URLSearchParams(location.search),
+    room = params.get('room');
+  if (params.get('view') === 'stream') streamPref = true;
   if (room) {
     document.body.classList.add('room-view');
     switchTab(true);

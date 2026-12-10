@@ -106,6 +106,95 @@ try {
   await host.locator('#results').waitFor({ state: 'visible' });
   assert.match(await host.locator('#results').innerText(), /ゲスト の勝ち/);
   checks++;
+  const words = {
+    'あさの ひかりで きょうも げんき': 'あ',
+    'いちごを みんなで いただきます': 'い',
+    'うみの なみが よんでいる': 'う',
+    'えがおが あつまる たのしい ひ': 'え',
+    'おつきさまに おやすみなさい': 'お',
+  };
+  const streamer = await page();
+  await streamer.goto(base);
+  await streamer.locator('#login').click();
+  await streamer.getByText('テスト利用者', { exact: true }).waitFor();
+  await streamer.locator('#demo').click();
+  await streamer.locator('#play-tab').click();
+  await streamer.locator('#player-name').fill('配信者');
+  await streamer.locator('#memorize').fill('0');
+  await streamer.locator('#mode').selectOption('target');
+  await streamer.locator('#target').fill('2');
+  await streamer.locator('#create-room').click();
+  await streamer.locator('#start-game').waitFor({ state: 'visible' });
+  const listener = await page();
+  await listener.goto(await streamer.locator('#invite').inputValue());
+  await listener.evaluate(() => localStorage.setItem('karuta-stream', '1'));
+  await listener.reload();
+  await listener.locator('#player-name').fill('リスナー');
+  await listener.locator('#join-room').click();
+  await listener.locator('body.stream-mode #stream-toggle[aria-pressed="true"]').waitFor();
+  await streamer.locator('#players').getByText('リスナー').waitFor();
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
+  await streamer.locator('#stream-toggle').click();
+  assert.equal(
+    await streamer.evaluate(() => document.body.classList.contains('stream-mode')),
+    true,
+  );
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await streamer.locator('#stream-toggle').innerText(), '通常画面に戻る');
+  assert.equal(await streamer.locator('body > header').isHidden(), true);
+  assert.equal(await streamer.locator('.hero').isHidden(), true);
+  assert.equal(await streamer.locator('footer').isHidden(), true);
+  assert.deepEqual(
+    await streamer.evaluate(() => [document.documentElement.scrollHeight, innerHeight]),
+    [720, 720],
+  );
+  assert.equal(await streamer.locator('#yomi-flip.is-back').count(), 1);
+  await streamer.locator('#start-game').click();
+  for (const round of [1, 2]) {
+    await streamer.locator('#replay').waitFor({ state: 'visible' });
+    await streamer.locator('#yomi-flip:not(.is-back)').waitFor();
+    const said = await streamer.locator('#prompt-text').innerText();
+    const k = words[said];
+    assert.ok(k, said);
+    assert.equal(await streamer.locator('.yomi-front #prompt-text').isVisible(), true);
+    const last = await streamer.locator('#board button').last().boundingBox();
+    assert.ok(last.y + last.height <= 720 && last.x + last.width <= 1280);
+    if (round === 1) {
+      const wrong = Object.values(words).find((x) => x !== k);
+      await listener.getByRole('button', { name: wrong + 'の札', exact: true }).click();
+      await listener.locator('#game-message').filter({ hasText: 'お手つき' }).waitFor();
+      await listener.waitForTimeout(250);
+    } else await streamer.emulateMedia({ reducedMotion: 'reduce' });
+    await listener.getByRole('button', { name: k + 'の札', exact: true }).click();
+    const message = `リスナーさんが『${k}』の札をとった！`;
+    await streamer.locator('#take-toast').filter({ hasText: message }).waitFor();
+    await streamer.locator('.take-badge').filter({ hasText: 'リスナーさん' }).first().waitFor();
+    assert.equal(await streamer.locator('#take-live').innerText(), message);
+    await streamer
+      .locator('#players .player')
+      .filter({ hasText: 'リスナー' })
+      .locator('.score')
+      .filter({ hasText: `${round}枚` })
+      .waitFor();
+    await listener
+      .locator('#take-toast')
+      .filter({ hasText: `あなたが『${k}』` })
+      .waitFor();
+  }
+  await streamer.locator('#results').waitFor({ state: 'visible' });
+  assert.equal(await streamer.locator('#results .ranking li').count(), 2);
+  assert.match(
+    await streamer.locator('#results .ranking li.win').innerText(),
+    /1位[\s\S]*リスナー[\s\S]*2枚/,
+  );
+  await streamer.locator('.fly-card').waitFor({ state: 'detached' });
+  await streamer.keyboard.press('Escape');
+  assert.equal(
+    await streamer.evaluate(() => document.body.classList.contains('stream-mode')),
+    false,
+  );
+  assert.equal(await streamer.locator('#stream-toggle').getAttribute('aria-pressed'), 'false');
+  checks++;
   await host.locator('#editor-tab').click();
   await host.locator('#logout').click();
   await host.locator('#card-text').filter({}).waitFor();
@@ -241,7 +330,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();

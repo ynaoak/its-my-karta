@@ -120,6 +120,7 @@ try {
     });
     assert.equal(r.status, 101);
     const m = monitor(r.webSocket);
+    m.id = t.playerId;
     await m.wait((e) => e.type === 'state');
     return m;
   }
@@ -141,6 +142,7 @@ try {
   host.ws.send(JSON.stringify({ type: 'start' }));
   let state = await host.wait((e) => e.phase === 'play' && e.prompt);
   assert.equal(state.prompt.id, undefined);
+  assert.equal(state.lastTake, null);
   const current = cards.find((c) => c.text === state.prompt.text).kana;
   for (const m of [host, guest])
     m.ws.send(JSON.stringify({ type: 'tap', card: current, round: state.round }));
@@ -148,6 +150,14 @@ try {
   assert.equal(
     one.players.reduce((s, p) => s + p.score, 0),
     1,
+  );
+  assert.equal(one.lastTake.card, current);
+  assert.ok([host.id, guest.id].includes(one.lastTake.player));
+  assert.equal(one.lastTake.round, state.round);
+  assert.equal(one.players.find((p) => p.id === one.lastTake.player)?.score, 1);
+  assert.equal(
+    (await guest.wait((e) => e.type === 'state' && e.taken?.length === 1)).lastTake.player,
+    one.lastTake.player,
   );
   ok();
   state = await host.wait((e) => e.phase === 'play' && e.round === 2 && e.prompt);
