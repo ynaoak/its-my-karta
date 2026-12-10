@@ -302,6 +302,67 @@ try {
     (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n,
     hits.length,
   );
+  // No-JS form post: urlencoded body, 303 back to /set/ with the result in the query string.
+  const formReg = (fields, headers = {}) =>
+    mf.dispatchFetch('https://karta.test/api/set-requests', {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams(fields).toString(),
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Origin: 'https://karta.test',
+        'CF-Connecting-IP': '203.0.113.' + (++ipCounter % 250),
+        ...headers,
+      },
+    });
+  const formValid = {
+    email: 'Form@Example.com',
+    plan: 'speaker',
+    sets: '6+',
+    useCase: 'school',
+    message: ' フォームから ',
+    consent: 'on',
+    hp_field: '',
+  };
+  const location = (r) => {
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('Cache-Control'), 'no-store');
+    return r.headers.get('Location');
+  };
+  sr = await formReg(formValid);
+  assert.equal(location(sr), 'https://karta.test/set/?registered=1#register');
+  row = await db.prepare("SELECT * FROM set_requests WHERE email = 'form@example.com'").first();
+  assert.equal(row.plan, 'speaker');
+  assert.equal(row.use_case, 'school');
+  assert.equal(row.message, 'フォームから');
+  const { consent: _omit, ...noConsent } = formValid;
+  for (const [fields, code] of [
+    [{ ...formValid, email: 'form-bad' }, 'email'],
+    [{ ...noConsent, email: 'form-noconsent@example.com' }, 'consent'],
+    [{ ...formValid, email: 'form-plan@example.com', plan: 'x' }, 'invalid'],
+    [{ ...formValid, email: 'form-big@example.com', message: 'あ'.repeat(5000) }, 'size'],
+  ])
+    assert.equal(location(await formReg(fields)), `https://karta.test/set/?error=${code}#register`);
+  assert.equal(await count("WHERE email LIKE 'form-%'"), 0);
+  sr = await formReg({ ...formValid, email: 'form-bot@example.com', hp_field: 'spam' });
+  assert.equal(location(sr), 'https://karta.test/set/?registered=1#register');
+  assert.equal(await count("WHERE email = 'form-bot@example.com'"), 0);
+  sr = await formReg(
+    { ...formValid, email: 'form-evil@example.com' },
+    { Origin: 'https://evil.example' },
+  );
+  assert.equal(sr.status, 403);
+  assert.equal(await count("WHERE email = 'form-evil@example.com'"), 0);
+  const formLimited = { 'CF-Connecting-IP': '198.51.100.9' };
+  for (let i = 0; i < 5; i++)
+    location(await formReg({ ...formValid, email: `form-rate${i}@example.com` }, formLimited));
+  sr = await formReg({ ...formValid, email: 'form-rate5@example.com' }, formLimited);
+  assert.equal(location(sr), 'https://karta.test/set/?error=busy#register');
+  assert.equal(await count("WHERE email = 'form-rate5@example.com'"), 0);
+  assert.equal(
+    (await reg({ ...valid, email: 'json-after-form@example.com' }, formLimited)).status,
+    429,
+  );
   const big = await reg({ ...valid, message: 'あ'.repeat(5000) });
   assert.equal(big.status, 413);
   assert.equal((await big.json()).error, '送信内容が大きすぎます');

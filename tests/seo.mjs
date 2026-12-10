@@ -2,8 +2,9 @@ import { chromium } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { setup } from './harness.mjs';
-const { mf } = await setup();
+import { setup, parseHeaders } from './harness.mjs';
+import { installClerkFixture } from './clerk-fixture.mjs';
+const { mf, tokens } = await setup();
 const site = 'https://yondetotte.oshi-katsu.com';
 let browser;
 try {
@@ -61,11 +62,53 @@ try {
       res.headers.get('Permissions-Policy'),
       'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
     );
-    assert.equal(
-      res.headers.get('Content-Security-Policy'),
-      "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+    const csp = res.headers.get('Content-Security-Policy');
+    const directives = Object.fromEntries(
+      csp.split(';').map((d) => {
+        const [name, ...values] = d.trim().split(/\s+/);
+        return [name, values];
+      }),
     );
+    assert.deepEqual(directives['default-src'], ["'self'"]);
+    assert.deepEqual(directives['script-src'], [
+      "'self'",
+      'https://clerk.karta.test',
+      'https://challenges.cloudflare.com',
+    ]);
+    assert.ok(!directives['script-src'].some((v) => v.includes('unsafe')));
+    assert.ok(directives['style-src'].includes('https://fonts.googleapis.com'));
+    assert.ok(directives['font-src'].includes('https://fonts.gstatic.com'));
+    assert.ok(directives['connect-src'].includes('https://clerk.karta.test'));
+    assert.ok(directives['connect-src'].includes('wss://yondetotte.oshi-katsu.com'));
+    assert.ok(directives['img-src'].includes('https://img.clerk.com'));
+    assert.deepEqual(directives['worker-src'], ["'self'", 'blob:']);
+    for (const d of [
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "form-action 'self'",
+    ])
+      assert.ok(csp.includes(d), d);
   }
+  // Inline JavaScript would be blocked by script-src: only JSON-LD and external scripts remain.
+  for (const file of ['public/index.html', 'public/set/index.html', 'public/404.html']) {
+    const text = await readFile(file, 'utf8');
+    assert.ok(!/\son[a-z]+=/i.test(text), file + ' has an inline event handler');
+    for (const [tag] of text.matchAll(/<script\b[^>]*>/g))
+      assert.ok(/type="application\/ld\+json"|\ssrc="/.test(tag), file + ': ' + tag);
+  }
+  // Non-HTML responses carry nosniff but no document CSP (the TTS module worker runs WASM).
+  const script = await mf.dispatchFetch(site + '/app.js');
+  assert.equal(script.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(script.headers.get('Content-Security-Policy'), null);
+  // Static assets bypass the Worker in production; public/_headers covers them.
+  const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
+  for (const path of ['/app.js', '/style.css', '/robots.txt', '/og-image.png', '/tts-worker.js']) {
+    const h = Object.fromEntries(staticHeaders(path));
+    assert.equal(h['X-Content-Type-Options'], 'nosniff', path);
+    assert.equal(h['Referrer-Policy'], 'strict-origin-when-cross-origin', path);
+  }
+  assert.equal((await mf.dispatchFetch(site + '/_headers')).status, 404);
   const setPreview = await mf.dispatchFetch('https://preview.example.workers.dev/set/');
   assert.equal(setPreview.status, 200);
   assert.match(setPreview.headers.get('X-Robots-Tag'), /noindex/);
@@ -142,6 +185,70 @@ try {
   await staticPage.goto(origin);
   assert.ok(await staticPage.locator('#about').innerText());
   assert.equal(await staticPage.locator('link[rel="canonical"]').getAttribute('href'), site + '/');
+  // No-JS registration: plain form post, 303 back to /set/ with a server-rendered result.
+  const nojsSet = await nojs.newPage();
+  await nojsSet.route('**/*', (r) =>
+    new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+  );
+  await nojsSet.goto(origin + '/set/');
+  await nojsSet.locator('#set-email').fill('nojs@example.com');
+  await nojsSet.locator('input[name="consent"]').check();
+  await Promise.all([
+    nojsSet.waitForURL(/\/set\/\?registered=1#register$/),
+    nojsSet.locator('.set-submit').click(),
+  ]);
+  assert.equal(await nojsSet.locator('#set-form').isVisible(), false);
+  assert.match(await nojsSet.locator('#set-ok').innerText(), /登録しました/);
+  assert.equal(
+    await nojsSet.locator('meta[name="robots"]').getAttribute('content'),
+    'noindex, nofollow',
+  );
+  await nojsSet.goto(origin + '/set/');
+  await nojsSet.locator('#set-email').fill('nojs2@example.com');
+  await Promise.all([
+    nojsSet.waitForURL(/\/set\/\?error=consent#register$/),
+    nojsSet
+      .locator('#set-form')
+      .evaluate((f) => (f.noValidate = true) && f.querySelector('.set-submit').click()),
+  ]);
+  assert.match(await nojsSet.locator('#set-error').innerText(), /同意が必要/);
+  assert.equal(await nojsSet.locator('#set-form').isVisible(), true);
+  await nojsSet.goto(origin + '/set/?error=email');
+  assert.equal(await nojsSet.locator('#set-email').getAttribute('aria-invalid'), 'true');
+  await nojsSet.goto(origin + '/set/?error=unknown');
+  assert.equal(await nojsSet.locator('#set-error').innerText(), '');
+  // CSP: no violations on the main pages with the (mocked, cross-origin) Clerk SDK loaded.
+  for (const path of ['/', '/#table-play', '/set/']) {
+    const context = await browser.newContext();
+    const p = await context.newPage();
+    await p.addInitScript(() => {
+      window.__cspViolations = [];
+      document.addEventListener('securitypolicyviolation', (e) =>
+        window.__cspViolations.push(e.violatedDirective + ' ' + e.blockedURI),
+      );
+    });
+    const consoleCsp = [];
+    p.on('console', (m) => /Content Security Policy/.test(m.text()) && consoleCsp.push(m.text()));
+    await installClerkFixture(p, tokens.user_host);
+    await p.route('https://fonts.googleapis.com/**', (r) =>
+      r.fulfill({ contentType: 'text/css', body: 'body{}' }),
+    );
+    await p.goto(origin + path);
+    if (path === '/') await p.locator('#login').waitFor({ state: 'visible' });
+    else await p.waitForLoadState('networkidle');
+    assert.equal(
+      await p.evaluate(() =>
+        [...document.querySelectorAll('link[data-font-swap]')].every((l) => l.rel === 'stylesheet'),
+      ),
+      true,
+    );
+    if (path === '/')
+      // upload() in app.js reads canvas data URLs with fetch(); connect-src must allow it.
+      assert.equal(await p.evaluate(() => fetch('data:text/plain,ok').then((r) => r.text())), 'ok');
+    assert.deepEqual(await p.evaluate(() => window.__cspViolations), [], path);
+    assert.deepEqual(consoleCsp, [], path);
+    await context.close();
+  }
   const png = await readFile('public/og-image.png');
   assert.equal(png.readUInt32BE(16), 1200);
   assert.equal(png.readUInt32BE(20), 630);
@@ -152,7 +259,7 @@ try {
   assert.equal(icon.readUInt32BE(16), 180);
   assert.equal(icon.readUInt32BE(20), 180);
   console.log(
-    'PASS SEO: sitemap XML, robots, /set/ page, canonical, metadata, structured data, no-JS content, mobile FAQ, OGP sizes, invite/preview noindex, preserved invite redirect, API exclusion and 404',
+    'PASS SEO: sitemap XML, robots, /set/ page, canonical, metadata, structured data, no-JS content and registration, CSP without violations, static _headers, mobile FAQ, OGP sizes, invite/preview noindex, preserved invite redirect, API exclusion and 404',
   );
 } finally {
   await browser?.close();

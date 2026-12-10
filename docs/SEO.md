@@ -11,7 +11,16 @@
 - `?room=...`はWorkerがHTTP `X-Robots-Tag: noindex, nofollow`とHTMLのrobotsメタタグを設定。ブラウザJavaScriptに依存しません
 - 本番origin以外（workers.devのプレビュー、ローカル等）はnoindex、robotsもクロール拒否
 - `/index.html`から`/`へ308リダイレクト。招待用クエリは保持します
-- 静的ページには`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`（マイクのみ自サイト許可）、`Content-Security-Policy`（`frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'`）を付与します。`script-src`と`style-src`は意図的に設定していません。ClerkとGoogle Fontsを読み込み、インラインの`onload`を使っているためです
+- Workerが返すHTMLページには`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`（マイクのみ自サイト許可）、`Content-Security-Policy`を付与します（`src/seo.ts`の`contentSecurityPolicy`）。CSPは`default-src 'self'`を基本に、必要な外部だけを許可します
+  - `script-src`: 自サイト、Clerk Frontend API（公開キーから求めたホストだけ。本番はカスタムドメイン、開発は`*.clerk.accounts.dev`の個別ホスト）、Clerkのボット対策用`https://challenges.cloudflare.com`。`'unsafe-inline'`と`'unsafe-eval'`は許可しません
+  - `style-src`: 自サイト、`'unsafe-inline'`（Clerkが挿入するスタイルのため）、`https://fonts.googleapis.com`。`font-src`は`https://fonts.gstatic.com`
+  - `img-src`: 自サイト、`data:`、`blob:`、`https://img.clerk.com`。`media-src`: 自サイト、`data:`、`blob:`
+  - `connect-src`: 自サイト、`data:`と`blob:`（画像・録音を`fetch()`で読み出してからアップロードするため）、同じホストの`wss:`（対戦ルーム）、Clerk Frontend API。`worker-src`: 自サイト、`blob:`。`frame-src`: Turnstileのみ（Clerk未設定なら`'none'`）
+  - `frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'`
+  - インラインのJavaScriptは置きません。Google Fontsの非同期読み込みは`onload`属性をやめ、`/font-swap.js`が`link[data-font-swap]`を`rel="stylesheet"`に切り替えます。`/set/`のフォーム処理は`/set/form.js`です。JSON-LDの`<script type="application/ld+json">`は実行されないので対象外です
+  - CSPはHTMLだけに付けます。TTSのモジュールWorker（`/tts-worker.js`）はWASMを使うため、文書用のポリシーを付けません
+- Workerを通らない静的ファイル（`/app.js`、`/style.css`、画像など）は`public/_headers`で`nosniff`と`Referrer-Policy`を付けます
+- `/set/`の事前登録フォームはJavaScriptなしでも送れます。`action="/api/set-requests" method="post"`で送ると、Workerが`application/x-www-form-urlencoded`をJSONと同じ検証・Originチェック・回数制限・honeypotで受け付け、`303`で`/set/?registered=1#register`か`/set/?error=<email|consent|invalid|size|busy>#register`へ戻します。結果の表示はWorkerがHTMLRewriterで埋め込み、これらのURLは`noindex`です
 - フォントのCSS `@import`をやめ、headでpreconnectと`display=swap`付きstylesheetを読み込み
 
 招待URLはrobots.txtでクロール拒否にしていません。検索エンジンがHTTPのnoindexを読めるようにするためです。noindexはアクセス制御ではありません。かるたの所有権は既存のClerk認証とD1の所有者検証で保護します。
@@ -32,4 +41,4 @@
 
 OGP画像は`public/og-image.svg`が編集用、`public/og-image.png`がSNS向けの1200×630 PNGです。SVGとfaviconの変更後は、Chromiumを導入した開発環境で `npm run seo:images` を実行してPNGをコミットします。CloudflareのビルドでChromiumを起動する必要はありません。
 
-`npm run test:seo`は実ローカルWorkerでレスポンス・noindex・XML・メタデータを確認し、Chromiumでモバイル表示、FAQ、JavaScript無効時のコンテンツ、PNGの寸法も検証します。Search Consoleや実SNSへの公開送信はしません。
+`npm run test:seo`は実ローカルWorkerでレスポンス・noindex・XML・メタデータを確認し、Chromiumでモバイル表示、FAQ、JavaScript無効時のコンテンツと事前登録、主要ページでCSP違反がないこと、PNGの寸法も検証します。Search Consoleや実SNSへの公開送信はしません。

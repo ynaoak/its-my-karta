@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { cards, rules, KANA, readLimited, HttpError } from '../src/types';
 import { validateSetRequest } from '../src/setRequests';
 import { sniff } from '../src/media';
+import { contentSecurityPolicy } from '../src/seo';
 import { VOICES } from '../src/voicevox-catalog';
 const c = { kana: 'あ', text: 'あさ', image: '/api/media/image/' + 'a'.repeat(64) };
 test('46音、空の下書き、対戦の最低枚数を検証', () => {
@@ -99,4 +100,28 @@ test('事前登録: 不正なメール・同意なし・不正な選択肢・長
 });
 test('事前登録: honeypotは呼び出し側で扱い、検証関数は本文のみを見る', () => {
   assert.equal(validateSetRequest({ ...sr, website: 'spam' }).email, 'foo@example.com');
+});
+test('CSP: Clerkキーがなければ外部スクリプトを許可せず、あればFrontend APIのホストだけを許可', () => {
+  const plain = contentSecurityPolicy(new URL('http://127.0.0.1:8787/'), {});
+  assert.match(plain, /^default-src 'self'; script-src 'self'; /);
+  assert.match(plain, /connect-src 'self' data: blob: ws:\/\/127\.0\.0\.1:8787;/);
+  assert.match(plain, /frame-src 'none'/);
+  assert.ok(!plain.includes('clerk'));
+  const key = 'pk_live_' + btoa('clerk.example.com$');
+  const csp = contentSecurityPolicy(new URL('https://example.com/set/'), {
+    CLERK_PUBLISHABLE_KEY: key,
+  });
+  assert.match(
+    csp,
+    /script-src 'self' https:\/\/clerk\.example\.com https:\/\/challenges\.cloudflare\.com;/,
+  );
+  assert.match(
+    csp,
+    /connect-src 'self' data: blob: wss:\/\/example\.com https:\/\/clerk\.example\.com;/,
+  );
+  assert.ok(!/script-src[^;]*unsafe/.test(csp));
+  assert.equal(
+    contentSecurityPolicy(new URL('https://example.com/'), { CLERK_PUBLISHABLE_KEY: 'pk_bad' }),
+    plain.replace('ws://127.0.0.1:8787', 'wss://example.com'),
+  );
 });

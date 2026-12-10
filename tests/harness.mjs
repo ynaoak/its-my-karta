@@ -3,7 +3,26 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { build } from 'esbuild';
 import { generateKeyPair, exportSPKI, SignJWT } from 'jose';
 import { readFile } from 'node:fs/promises';
+// Minimal emulation of Workers Static Assets' public/_headers (exact paths and trailing /* only).
+export function parseHeaders(text) {
+  const rules = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    if (!/^\s/.test(line)) rules.push({ pattern: line.trim(), headers: [] });
+    else {
+      const i = line.indexOf(':');
+      rules.at(-1).headers.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+    }
+  }
+  return (path) =>
+    rules
+      .filter(({ pattern }) =>
+        pattern.endsWith('/*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern,
+      )
+      .flatMap((r) => r.headers);
+}
 export async function setup({ engine = false } = {}) {
+  const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
   const scriptPath = `.cache/test-worker-${randomUUID()}.mjs`;
   const engineRequests = [];
   const audit = JSON.parse(await readFile('docs/voicevox-audit.json', 'utf8'));
@@ -68,41 +87,46 @@ export async function setup({ engine = false } = {}) {
         : {}),
       serviceBindings: {
         ASSETS: async (req) => {
-          try {
-            const path = new URL(req.url).pathname;
-            const file = path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1);
-            if (file.includes('..')) return new Response('bad', { status: 400 });
-            const b = await readFile('public/' + file);
-            const ext = file.split('.').pop();
-            return new Response(b, {
-              headers: {
-                'Content-Type':
-                  {
-                    html: 'text/html',
-                    js: 'text/javascript',
-                    mjs: 'text/javascript',
-                    css: 'text/css',
-                    wasm: 'application/wasm',
-                    json: 'application/json',
-                    xml: 'application/xml',
-                    txt: 'text/plain',
-                    svg: 'image/svg+xml',
-                    png: 'image/png',
-                  }[ext] || 'application/octet-stream',
-              },
-            });
-          } catch {
-            if (new URL(req.url).pathname.startsWith('/api/'))
-              return new Response('not found', { status: 404 });
-            return new Response(await readFile('public/404.html'), {
-              status: 404,
-              headers: { 'Content-Type': 'text/html' },
-            });
-          }
+          const res = await serveAsset(req);
+          for (const [k, v] of staticHeaders(new URL(req.url).pathname)) res.headers.set(k, v);
+          return res;
         },
       },
     }),
   );
+  async function serveAsset(req) {
+    try {
+      const path = new URL(req.url).pathname;
+      const file = path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1);
+      if (file.includes('..') || file === '_headers') throw new Error('not an asset');
+      const b = await readFile('public/' + file);
+      const ext = file.split('.').pop();
+      return new Response(b, {
+        headers: {
+          'Content-Type':
+            {
+              html: 'text/html',
+              js: 'text/javascript',
+              mjs: 'text/javascript',
+              css: 'text/css',
+              wasm: 'application/wasm',
+              json: 'application/json',
+              xml: 'application/xml',
+              txt: 'text/plain',
+              svg: 'image/svg+xml',
+              png: 'image/png',
+            }[ext] || 'application/octet-stream',
+        },
+      });
+    } catch {
+      if (new URL(req.url).pathname.startsWith('/api/'))
+        return new Response('not found', { status: 404 });
+      return new Response(await readFile('public/404.html'), {
+        status: 404,
+        headers: { 'Content-Type': 'text/html' },
+      });
+    }
+  }
   await mf.ready;
   const db = await mf.getD1Database('DB');
   for (const migration of [

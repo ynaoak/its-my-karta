@@ -446,7 +446,9 @@ function makeDemo() {
   updateInputs();
   notice(
     appConfig?.clerkKey
-      ? 'おためしの札を作りました。ログインして保存・対戦できます'
+      ? account
+        ? 'おためしの札を5枚つくりました。「クラウド保存」で保存し、対戦にも使えます'
+        : 'おためしの札を作りました。ログインして保存・対戦できます'
       : 'おためしの札を5枚つくりました。印刷シートや読み上げ係モードで試せます。',
   );
 }
@@ -683,6 +685,9 @@ async function joinRoom(id) {
   };
   socket.onerror = () => notice('対戦に接続できません。期限や接続を確認してください');
   $('game').hidden = false;
+  notice('');
+  document.body.classList.remove('invite-landing');
+  document.body.classList.add('in-game');
   applyStream();
   $('invite').value = `${location.origin}/?room=${id}`;
   history.replaceState(null, '', `?room=${id}`);
@@ -1041,7 +1046,7 @@ const PALETTE = [
 ];
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wide = matchMedia('(min-width: 900px)');
-let seenTake, takeTimer, playersSig, tapped, streamPref, holdPlayers;
+let seenTake, takeTimer, playersSig, tapped, streamPref, holdPlayers, liveNow;
 try {
   streamPref = localStorage.getItem('karuta-stream') === '1';
 } catch {}
@@ -1095,6 +1100,10 @@ function setStream(on, fullscreen = true) {
   if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
 }
 wide.addEventListener('change', applyStream);
+const roomy = matchMedia('(min-width: 751px)');
+const openSettings = () => ($('game-settings').open = roomy.matches);
+roomy.addEventListener('change', openSettings);
+openSettings();
 $('stream-toggle').onclick = () => setStream(!document.body.classList.contains('stream-mode'));
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && document.body.classList.contains('stream-mode')) setStream(false);
@@ -1161,7 +1170,7 @@ function showTake(t, b) {
   if (!p || !card) return;
   const color = colorOf(p.id),
     message = `${who(p)}が『${card.kana}』の札をとった！`;
-  $('take-live').textContent = message;
+  $('take-live').textContent = liveNow = message;
   const toast = $('take-toast');
   toast.textContent = message;
   toast.style.setProperty('--pc', color);
@@ -1338,9 +1347,18 @@ function renderResults(b) {
       );
   });
   results.replaceChildren(h, p, list);
+  h.tabIndex = -1;
+  const active = document.activeElement;
+  if (!active || active === document.body || $('game').contains(active))
+    h.focus({ preventScroll: document.body.classList.contains('stream-mode') });
+  const win = max
+    ? winners.map((x) => (x.id === playerId ? 'あなた' : `${x.name}さん`)).join('と') + 'の勝ち'
+    : '引き分け';
+  $('take-live').textContent = `${liveNow ? liveNow + ' ' : ''}対戦終了、${win}です`;
 }
 function renderGame(b) {
   const first = !game || seenTake === undefined;
+  liveNow = '';
   game = b;
   clockSkew = b.serverNow - Date.now();
   const me = b.players.find((p) => p.id === playerId);
@@ -1435,6 +1453,8 @@ function renderGame(b) {
     } else flipYomi(true, first);
   }
   $('results').hidden = b.phase !== 'ended';
+  $('game').classList.toggle('ended', b.phase === 'ended');
+  $('leave-room').hidden = b.phase !== 'ended';
   if (b.phase === 'ended') {
     renderResults(b);
     stopSound();
@@ -1560,9 +1580,13 @@ async function init() {
     room = params.get('room');
   if (params.get('view') === 'stream') streamPref = true;
   if (room) {
-    document.body.classList.add('room-view');
+    // 招待URLで来た人には名前と参加ボタンだけを見せる
+    document.body.classList.add('room-view', 'invite-landing');
     switchTab(true);
     $('room-url').value = location.href;
+    $('setup-title').textContent = '対戦に参加';
+    $('join-room').classList.replace('quiet', 'primary');
+    $('player-name').focus();
     notice('名前を入力して「対戦に参加する」を押してください');
   }
   try {

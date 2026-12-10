@@ -1,4 +1,4 @@
-import { body, json, assert, type Env } from './types';
+import { body, json, assert, readLimited, HttpError, type Env } from './types';
 
 const PLANS = ['set', 'speaker', 'undecided'];
 const SETS = ['1', '2-5', '6+'];
@@ -8,6 +8,19 @@ const LABEL = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
 const RATE_LIMIT = 5;
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const MAX_BODY = 4_000;
+const TOO_LARGE = '送信内容が大きすぎます';
+const BUSY = '短い時間に送信が続いたため受け付けを止めています。';
+
+// Codes for the no-JavaScript form post: /set/?error=<code> renders the message server-side.
+export const SET_ERRORS: Record<string, string> = {
+  email: 'メールアドレスの形式が正しくありません。入力し直してください。',
+  consent: '「お預かりする情報」への同意が必要です。',
+  invalid: '入力内容を確認して、もう一度送信してください。',
+  size: '送信内容が大きすぎます。ひと言を短くしてください。',
+  busy: BUSY + '10分ほどおいてもう一度お試しください。',
+};
 
 export interface SetRequest {
   email: string;
@@ -87,20 +100,75 @@ async function recordHit(req: Request, env: Env, now: number) {
   return (row?.n ?? 0) <= RATE_LIMIT;
 }
 
+function errorCode(e: HttpError) {
+  if (e.status === 429) return 'busy';
+  if (e.status === 413) return 'size';
+  if (e.message.includes('メール')) return 'email';
+  if (e.message.includes('同意')) return 'consent';
+  return 'invalid';
+}
+
+function redirect(req: Request, query: string) {
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: `${new URL(req.url).origin}/set/?${query}#register`,
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+    },
+  });
+}
+
+// A plain HTML form post (JavaScript disabled) sends urlencoded fields; map them to the JSON shape.
+async function formBody(req: Request) {
+  const f = new URLSearchParams(
+    new TextDecoder().decode(await readLimited(req, MAX_BODY, TOO_LARGE)),
+  );
+  const text = (name: string) => f.get(name) ?? undefined;
+  return {
+    email: text('email'),
+    plan: text('plan'),
+    sets: text('sets'),
+    useCase: text('useCase'),
+    message: text('message'),
+    consent: f.get('consent') === 'on',
+    hp_field: text('hp_field'),
+  };
+}
+
 export async function setRequests(req: Request, env: Env): Promise<Response> {
   assert(req.method === 'POST', 'Method not allowed', 405);
   assert(req.headers.get('Origin') === new URL(req.url).origin, 'Forbidden', 403);
+  const form = !!req.headers
+    .get('content-type')
+    ?.toLowerCase()
+    .startsWith('application/x-www-form-urlencoded');
+  if (!form) {
+    try {
+      return await accept(req, env, await body(req, MAX_BODY, TOO_LARGE));
+    } catch (e) {
+      if (!(e instanceof HttpError) || e.status !== 429) throw e;
+      const res = json({ error: e.message }, 429);
+      res.headers.set('Retry-After', '600');
+      return res;
+    }
+  }
+  try {
+    await accept(req, env, await formBody(req));
+    return redirect(req, 'registered=1');
+  } catch (e) {
+    if (!(e instanceof HttpError)) throw e;
+    return redirect(req, 'error=' + errorCode(e));
+  }
+}
+
+async function accept(req: Request, env: Env, b: any): Promise<Response> {
   const now = Date.now();
-  const b = await body(req, 4_000, '送信内容が大きすぎます');
   assert(b && typeof b === 'object', 'リクエストが不正です');
   const honeypot = typeof b.hp_field === 'string' && b.hp_field.length > 0;
   // Invalid requests (typos) are rejected without counting toward the rate limit.
   const r = honeypot ? null : validateSetRequest(b);
-  if (!(await recordHit(req, env, now))) {
-    const res = json({ error: '短い時間に送信が続いたため受け付けを止めています。' }, 429);
-    res.headers.set('Retry-After', '600');
-    return res;
-  }
+  if (!(await recordHit(req, env, now))) throw new HttpError(429, BUSY);
   if (!r) return json({ ok: true }, 201);
   await env.DB.prepare(
     `INSERT INTO set_requests (id, email, plan, sets, use_case, message, created_at, updated_at)

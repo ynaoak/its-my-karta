@@ -792,6 +792,11 @@ hr {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
+#prompt-text {
+  word-break: keep-all;
+  word-break: auto-phrase;
+  text-wrap: balance;
+}
 .prompt small {
   display: block;
   margin-top: 9px;
@@ -965,8 +970,26 @@ footer nav a {
   font-size: 12px;
   text-underline-offset: 4px;
 }
+/* 対戦画面でもページの h1 は支援技術向けに残す */
 .room-view .hero {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.room-view .hero > :not(.hero-copy),
+.room-view .hero-copy > :not(h1) {
   display: none;
+}
+.room-view .hero h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 [hidden] {
   display: none !important;
@@ -1508,6 +1531,9 @@ footer nav a {
   line-height: 1.6;
   font-weight: 700;
   white-space: pre-wrap;
+  word-break: keep-all;
+  word-break: auto-phrase;
+  line-break: strict;
   overflow-wrap: anywhere;
   overflow: hidden;
 }
@@ -1915,7 +1941,6 @@ body.stream-mode {
 .stream-mode > header,
 .stream-mode > footer,
 .stream-mode .skip-link,
-.stream-mode .hero,
 .stream-mode .tabs,
 .stream-mode #editor-screen,
 .stream-mode .play-setup,
@@ -2254,4 +2279,102 @@ body.stream-mode {
   #stream-toggle {
     display: none;
   }
+}
+
+/* 招待URLから来た人・対戦中の通常画面 */
+.invite-landing .create-only,
+.invite-landing .guide,
+.invite-landing #table-play,
+.in-game .play-setup,
+.in-game #table-play {
+  display: none;
+}
+.invite-landing .play-setup {
+  grid-template-columns: minmax(0, 560px);
+}
+#timer.wide-text {
+  font-size: 15px;
+  white-space: normal;
+}
+.game-settings {
+  display: flex;
+  align-items: center;
+}
+.game-settings > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+@media (min-width: 751px) {
+  .game-settings > summary {
+    display: none;
+  }
+}
+body:not(.stream-mode) #game.ended .board,
+body:not(.stream-mode) #game.ended .yomi {
+  display: none;
+}
+#leave-room {
+  margin-left: auto;
+}
+@media (max-width: 750px) {
+  .game-settings {
+    display: block;
+    width: 100%;
+  }
+  .in-game .yomi {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    margin: 12px 0;
+    background: var(--paper);
+  }
+  .in-game .yomi-front {
+    min-height: 0;
+    padding: 10px 14px;
+  }
+  .in-game .yomi > #replay {
+    min-height: 36px;
+    margin-top: 6px;
+  }
+}
+@media (max-width: 600px) {
+  #game .game-head {
+    flex-wrap: wrap;
+  }
+}
+.stream-mode .take-toast {
+  top: clamp(62px, 4.6vw, 96px);
+  left: 30%;
+  right: 20%;
+  max-width: none;
+}
+.stream-mode #game.big-deck .take-toast {
+  left: 23%;
+}
+.stream-mode .game-controls button,
+.stream-mode .game-controls .button-link,
+.stream-mode .yomi > #replay,
+.stream-mode .game-controls select {
+  min-height: clamp(36px, 2.6vw, 52px);
+  font-size: clamp(12px, 0.85vw, 17px);
+}
+.stream-mode .game-controls .small-label {
+  font-size: clamp(12px, 0.8vw, 16px);
+}
+.stream-mode .game-settings > .inline {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.stream-mode .take-toast {
+  max-width: 50%;
+}
+.stream-mode #game.big-deck .take-toast {
+  max-width: 57%;
+}
+.stream-mode .game-controls .small-label {
+  max-width: none;
 }

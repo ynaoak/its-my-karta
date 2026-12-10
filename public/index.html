@@ -51,10 +51,7 @@
       rel="preload"
       as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=swap"
-      onload="
-        this.onload = null;
-        this.rel = 'stylesheet';
-      "
+      data-font-swap
     />
     <noscript
       ><link
@@ -89,6 +86,7 @@
       }
     </script>
     <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/font-swap.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">本文へ移動</a>
@@ -310,10 +308,12 @@
       <div id="play-screen" role="tabpanel" aria-labelledby="play-tab" hidden>
         <div class="play-setup">
           <section class="panel">
-            <h2>対戦の準備</h2>
-            <p class="muted">編集中のかるたから対戦を作成します。参加する人はログイン不要です。</p>
+            <h2 id="setup-title">対戦の準備</h2>
+            <p class="muted create-only">
+              編集中のかるたから対戦を作成します。参加する人はログイン不要です。
+            </p>
             <label>名前<input id="player-name" maxlength="20" placeholder="ニックネーム" /></label>
-            <div class="form-grid">
+            <div class="form-grid create-only">
               <label
                 >覚える時間（分）<input
                   id="memorize"
@@ -345,9 +345,9 @@
                 </select></label
               >
             </div>
-            <button id="create-room" class="primary full">招待URLをつくって参加</button>
-            <hr />
-            <label
+            <button id="create-room" class="primary full create-only">招待URLをつくって参加</button>
+            <hr class="create-only" />
+            <label class="create-only"
               >招待URL または対戦ID<input id="room-url" placeholder="届いたURLを貼り付け" /></label
             ><button id="join-room" class="quiet full">対戦に参加する</button>
           </section>
@@ -437,18 +437,25 @@
             <span class="stream-brand" aria-hidden="true">わたしのかるた</span
             ><button id="start-game" class="primary" hidden>対戦スタート</button
             ><button id="end-game" class="quiet danger" hidden>対戦を終了</button
-            ><button id="enable-sound" class="quiet">音声を有効にする</button
-            ><label class="small-label"
-              >読み上げ<select id="speech-voice">
-                <option value="">端末の標準音声</option>
-              </select></label
-            ><label class="small-label"
-              >速さ<select id="speech-rate">
-                <option value="0.85">ゆっくり</option>
-                <option value="1" selected>ふつう</option>
-                <option value="1.2">はやめ</option>
-              </select></label
-            ><button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button>
+            ><button id="enable-sound" class="quiet">音声を有効にする</button>
+            <details id="game-settings" class="game-settings">
+              <summary>読み上げの設定</summary>
+              <div class="inline">
+                <label class="small-label"
+                  >読み上げ<select id="speech-voice">
+                    <option value="">端末の標準音声</option>
+                  </select></label
+                ><label class="small-label"
+                  >速さ<select id="speech-rate">
+                    <option value="0.85">ゆっくり</option>
+                    <option value="1" selected>ふつう</option>
+                    <option value="1.2">はやめ</option>
+                  </select></label
+                >
+              </div>
+            </details>
+            <button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button
+            ><a id="leave-room" class="button-link quiet" href="/" hidden>トップへ戻る</a>
           </div>
           <div id="players" class="players"></div>
           <div class="prompt yomi">
@@ -466,8 +473,8 @@
             </div>
             <button id="replay" class="quiet" hidden>もう一度聞く</button>
           </div>
-          <div id="board" class="board"></div>
           <p id="game-message" role="status"></p>
+          <div id="board" class="board"></div>
           <div id="results" hidden></div>
           <p id="take-live" class="visually-hidden" aria-live="polite"></p>
           <div id="take-toast" class="take-toast" aria-hidden="true" hidden></div>

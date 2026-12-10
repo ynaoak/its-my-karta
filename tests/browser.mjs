@@ -131,6 +131,14 @@ try {
   await listener.goto(invite2 + '&view=stream');
   await listener.evaluate(() => localStorage.setItem('karuta-stream', '1'));
   await listener.reload();
+  // 招待URLの着地：名前と参加ボタンだけ、名前にフォーカス、横スクロールなし
+  await listener.locator('#join-room.primary').waitFor();
+  assert.equal(await listener.evaluate(() => document.activeElement?.id), 'player-name');
+  assert.equal(await listener.locator('#create-room').isHidden(), true);
+  assert.ok((await listener.locator('#join-room').boundingBox()).y + 44 < 700);
+  const noOverflow = () =>
+    listener.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert.equal(await noOverflow(), true);
   await listener.locator('#player-name').fill('リスナー');
   await listener.locator('#join-room').click();
   await listener.locator('#game').waitFor({ state: 'visible' });
@@ -140,6 +148,15 @@ try {
     false,
   );
   assert.equal(await listener.locator('#stream-toggle').isHidden(), true);
+  assert.equal(await listener.locator('.play-setup').isHidden(), true);
+  assert.equal(await listener.locator('#notice-text').innerText(), '');
+  assert.equal(await noOverflow(), true);
+  const timerBox = await listener.locator('#timer').boundingBox();
+  assert.ok(timerBox.x >= 0 && timerBox.x + timerBox.width <= 375, JSON.stringify(timerBox));
+  assert.equal(
+    await listener.evaluate(() => document.querySelector('h1')?.getClientRects().length > 0),
+    true,
+  );
   await streamer.locator('#players').getByText('リスナー').waitFor();
   const bots = await page();
   await bots.goto(base + '/nope');
@@ -201,6 +218,10 @@ try {
     const k = words[said];
     assert.ok(k, said);
     assert.equal(await streamer.locator('.yomi-front #prompt-text').isVisible(), true);
+    assert.equal(
+      await streamer.locator('#prompt-text').evaluate((e) => getComputedStyle(e).wordBreak),
+      'auto-phrase',
+    );
     const last = await streamer.locator('#board button').last().boundingBox();
     assert.ok(last.y + last.height <= 720 && last.x + last.width <= 1280);
     assert.equal(await inView('#players .player'), true);
@@ -222,7 +243,7 @@ try {
     const message = `リスナーさんが『${k}』の札をとった！`;
     await streamer.locator('#take-toast').filter({ hasText: message }).waitFor();
     await streamer.locator('.take-badge').filter({ hasText: 'リスナーさん' }).first().waitFor();
-    assert.equal(await streamer.locator('#take-live').innerText(), message);
+    assert.ok((await streamer.locator('#take-live').innerText()).startsWith(message));
     await streamer
       .locator('#players .player')
       .filter({ hasText: 'リスナー' })
@@ -238,6 +259,12 @@ try {
     assert.ok(toastBox.height < 120, JSON.stringify(toastBox));
   }
   await streamer.locator('#results').waitFor({ state: 'visible' });
+  // 勝者を読み上げ、最後に札を押した人のフォーカスは結果見出しへ移る
+  await listener.locator('#results h2').waitFor();
+  await listener.waitForFunction(() => document.activeElement?.matches('#results h2'));
+  assert.match(await listener.locator('#take-live').innerText(), /あなたの勝ち/);
+  assert.match(await streamer.locator('#take-live').innerText(), /リスナーさんの勝ち/);
+  assert.equal(await noOverflow(), true);
   assert.equal(await streamer.locator('#results .ranking li').count(), 12);
   await streamer.waitForTimeout(400);
   assert.equal(await inView('#results h2, #results .ranking li'), true);

@@ -48,10 +48,7 @@
       rel="preload"
       as="style"
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700;800;900&amp;display=optional"
-      onload="
-        this.onload = null;
-        this.rel = 'stylesheet';
-      "
+      data-font-swap
     />
     <noscript
       ><link
@@ -62,10 +59,7 @@
       rel="preload"
       as="style"
       href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&amp;icon_names=mail,qr_code_2,smartphone&amp;display=block"
-      onload="
-        this.onload = null;
-        this.rel = 'stylesheet';
-      "
+      data-font-swap
     />
     <noscript
       ><link
@@ -74,6 +68,7 @@
     /></noscript>
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/set.css" />
+    <script type="module" src="/font-swap.js"></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -262,10 +257,7 @@
         </p>
         <div class="set-register-grid">
           <div class="set-register-main">
-            <form class="set-form" id="set-form" novalidate>
-              <noscript
-                ><p class="set-note">登録フォームの利用にはJavaScriptが必要です。</p></noscript
-              >
+            <form class="set-form" id="set-form" action="/api/set-requests" method="post">
               <div class="set-field">
                 <label for="set-email">メールアドレス<span class="set-req">必須</span></label>
                 <input
@@ -406,64 +398,6 @@
         <a href="/">札をつくる</a><a href="/#about">遊び方</a><a href="/#faq">よくある質問</a>
       </nav>
     </footer>
-    <script type="module">
-      const form = document.getElementById('set-form'),
-        ok = document.getElementById('set-ok'),
-        success = document.getElementById('set-success'),
-        err = document.getElementById('set-error'),
-        email = document.getElementById('set-email'),
-        button = form.querySelector('button[type=submit]'),
-        label = form.querySelector('.set-submit-label'),
-        fallback = '送信できませんでした。時間をおいてもう一度お試しください。',
-        busy =
-          '短い時間に送信が続いたため受け付けを止めています。10分ほどおいてもう一度お試しください。';
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        err.textContent = '';
-        email.removeAttribute('aria-invalid');
-        email.removeAttribute('aria-describedby');
-        if (!form.reportValidity()) return;
-        const f = new FormData(form),
-          idle = label.textContent;
-        button.disabled = true;
-        label.textContent = '送信しています';
-        try {
-          const r = await fetch('/api/set-requests', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'same-origin',
-            body: JSON.stringify({
-              email: f.get('email'),
-              plan: f.get('plan'),
-              sets: f.get('sets'),
-              useCase: f.get('useCase'),
-              message: f.get('message') || undefined,
-              consent: f.get('consent') === 'on',
-              hp_field: f.get('hp_field') || undefined,
-            }),
-          });
-          const data = await r.json().catch(() => ({}));
-          if (r.ok) {
-            form.reset();
-            form.hidden = true;
-            ok.textContent = '登録しました。販売開始のお知らせをお送りします。';
-            success.hidden = false;
-            success.focus();
-          } else if (r.status === 400 && data.error) {
-            err.textContent = data.error;
-            if (data.error.includes('メール')) {
-              email.setAttribute('aria-invalid', 'true');
-              email.setAttribute('aria-describedby', 'set-error');
-              email.focus();
-            }
-          } else err.textContent = r.status === 429 ? busy : fallback;
-        } catch {
-          err.textContent = fallback;
-        } finally {
-          button.disabled = false;
-          label.textContent = idle;
-        }
-      });
-    </script>
+    <script type="module" src="/set/form.js"></script>
   </body>
 </html>

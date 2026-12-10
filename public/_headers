@@ -1,0 +1,5 @@
+# Static assets served directly (paths outside assets.run_worker_first).
+# HTML pages handled by the Worker get these plus Content-Security-Policy in src/seo.ts.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

@@ -401,8 +401,7 @@
     padding-top: 8px;
   }
   .set-hero-art {
-    /* 高さ固定の絵を先に置き、和文フォントの読み込みで位置がずれないようにする */
-    order: -1;
+    /* 見出しと登録ボタンを先に見せ、飾りの札はその下に置く（和文フォントはdisplay=optionalなので位置はずれない） */
     height: 200px;
     justify-self: start;
   }
