@@ -107,9 +107,16 @@ export default {
           201,
         );
       }
-      const match = p.match(/^\/api\/rooms\/([a-f0-9]{64})\/(join|ws)$/);
+      const match = p.match(/^\/api\/rooms\/([a-f0-9]{64})\/(join|resume|ws)$/);
       if (match) {
-        const room = env.ROOMS.get(env.ROOMS.idFromString(match[1]));
+        let roomId: DurableObjectId;
+        try {
+          roomId = env.ROOMS.idFromString(match[1]);
+        } catch {
+          // 64 hex characters that are not an ID this namespace issued.
+          throw new HttpError(404, '招待URLを確認してください');
+        }
+        const room = env.ROOMS.get(roomId);
         if (match[2] === 'join' && req.method === 'POST') {
           const who = await user(req, env, true),
             b = await body(req);
@@ -118,6 +125,16 @@ export default {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ name: b.name, user: who }),
+            }),
+          );
+        }
+        if (match[2] === 'resume' && req.method === 'POST') {
+          const b = await body(req, 1_000);
+          return room.fetch(
+            new Request('https://room/resume', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ playerId: b.playerId, resume: b.resume }),
             }),
           );
         }

@@ -8,6 +8,12 @@ interface Player {
   ticket: string;
   joined: number;
   connected: boolean;
+  /** SHA-256 of the player's resume token; the token itself only lives in the client's sessionStorage. */
+  resume?: string;
+  /** Identifies the current socket, so a late close from a replaced socket is ignored. */
+  conn?: string;
+  /** Round in which this player tapped a wrong card (お手つき); no taps until the next card. */
+  lockedRound?: number;
 }
 interface Room {
   owner: string;
@@ -26,6 +32,17 @@ interface Room {
   reason?: string;
   lastTake?: { card: string; player: string; round: number; at: number };
 }
+function randomToken() {
+  return [...crypto.getRandomValues(new Uint8Array(32))]
+    .map((x) => x.toString(16).padStart(2, '0'))
+    .join('');
+}
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+const locked = (r: Room, p: Player) =>
+  r.phase === 'play' && !!r.current && p.lockedRound === r.round;
 export class KarutaRoom extends DurableObject<Env> {
   private room?: Room;
   private queue: Promise<unknown> = Promise.resolve();
@@ -48,12 +65,13 @@ export class KarutaRoom extends DurableObject<Env> {
     return {
       phase: r.phase,
       rules: r.rules,
-      players: r.players.map(({ id, name, score, host, connected }) => ({
-        id,
-        name,
-        score,
-        host,
-        connected,
+      players: r.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.score,
+        host: p.host,
+        connected: p.connected,
+        lockedOut: locked(r, p),
       })),
       board: r.cards.map((c) => ({ id: c.id, kana: c.kana, image: c.image })),
       taken: r.taken,
@@ -79,7 +97,11 @@ export class KarutaRoom extends DurableObject<Env> {
   }
   private broadcast() {
     const r = this.room!;
-    for (const ws of this.sockets()) this.send(ws, { type: 'state', ...this.view(r) });
+    const view = this.view(r);
+    for (const ws of this.sockets()) {
+      const p = r.players.find((x) => x.id === ws.deserializeAttachment()?.playerId);
+      this.send(ws, { type: 'state', ...view, lockedOut: !!p && locked(r, p) });
+    }
   }
   private async schedule() {
     const r = this.room!;
@@ -202,8 +224,26 @@ export class KarutaRoom extends DurableObject<Env> {
             p.ticket = crypto.randomUUID();
             p.name = b.name.trim();
           }
+          const resume = randomToken();
+          p.resume = await sha256(resume);
           await this.save();
           this.broadcast();
+          return json({ ticket: p.ticket, playerId: p.id, resume });
+        }
+        if (path === '/resume') {
+          // Re-attach as the same player in any phase (reload or network drop): keeps id, score, host.
+          const b = await body(req);
+          const p =
+            typeof b.playerId === 'string' && typeof b.resume === 'string' && b.resume.length === 64
+              ? r.players.find((x) => x.id === b.playerId)
+              : undefined;
+          assert(
+            p?.resume && p.resume === (await sha256(b.resume)),
+            '再接続できません。もう一度参加してください',
+            403,
+          );
+          p.ticket = crypto.randomUUID();
+          await this.save();
           return json({ ticket: p.ticket, playerId: p.id });
         }
         if (path === '/ws') {
@@ -214,13 +254,19 @@ export class KarutaRoom extends DurableObject<Env> {
           );
           const ticket = new URL(req.url).searchParams.get('ticket');
           const p = r.players.find((x) => x.ticket === ticket);
-          assert(p, '参加情報が無効です', 403);
-          assert(r.phase === 'lobby' && !p.connected, '接続できません', 409);
+          assert(ticket && p, '参加情報が無効です', 403);
+          // Tickets come from /join (lobby only) or /resume; a newer socket replaces an older one.
+          for (const old of this.sockets())
+            if (old.deserializeAttachment()?.playerId === p.id)
+              try {
+                old.close(4000, '別の画面で再接続しました');
+              } catch {}
           p.connected = true;
           p.ticket = '';
+          p.conn = crypto.randomUUID();
           const pair = new WebSocketPair();
           this.ctx.acceptWebSocket(pair[1]);
-          pair[1].serializeAttachment({ playerId: p.id, lastTap: 0 });
+          pair[1].serializeAttachment({ playerId: p.id, conn: p.conn, lastTap: 0 });
           await this.save();
           this.broadcast();
           return new Response(null, { status: 101, webSocket: pair[0] });
@@ -255,6 +301,7 @@ export class KarutaRoom extends DurableObject<Env> {
             r.players.some((x) => x.host && x.connected),
             '主催者が未接続です',
           );
+          r.players = r.players.filter((x) => x.connected || x.host);
           r.phase = 'memorize';
           r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
           r.lastTake = undefined;
@@ -273,8 +320,30 @@ export class KarutaRoom extends DurableObject<Env> {
           assert(now - (attachment.lastTap || 0) >= 200, '少し待ってタップしてください', 429);
           attachment.lastTap = now;
           ws.serializeAttachment(attachment);
+          if (locked(r, p)) {
+            this.send(ws, {
+              type: 'error',
+              message: 'お手つきのため、次の札まで取れません',
+              lockedOut: true,
+            });
+            return;
+          }
           if (b.card !== r.current) {
-            this.send(ws, { type: 'miss', message: 'お手つき！' });
+            p.lockedRound = r.round;
+            this.send(ws, {
+              type: 'miss',
+              message: 'お手つき。この札は次の札まで取れません',
+              lockedOut: true,
+              round: r.round,
+            });
+            // Everyone connected missed: the card stays on the board and the next one is read.
+            if (r.players.every((x) => !x.connected || locked(r, x))) {
+              r.current = undefined;
+              r.nextAt = now + 1500;
+            }
+            await this.save();
+            await this.schedule();
+            this.broadcast();
             return;
           }
           r.taken.push(r.current);
@@ -310,11 +379,14 @@ export class KarutaRoom extends DurableObject<Env> {
     await this.serial(async () => {
       const r = await this.load();
       if (!r || r.phase === 'ended') return;
-      const p = r.players.find((x) => x.id === ws.deserializeAttachment()?.playerId);
-      if (p) {
+      const a = ws.deserializeAttachment();
+      const p = r.players.find((x) => x.id === a?.playerId);
+      // Ignore the close of a socket that a resumed connection already replaced.
+      if (p && (!p.conn || p.conn === a?.conn)) {
         p.connected = false;
-        /* Lobby seats can be reclaimed; active scores stay. */ if (r.phase === 'lobby' && !p.host)
-          r.players = r.players.filter((x) => x !== p);
+        // Lobby seats stay for a short grace period so a reload can resume; /join prunes them
+        // after 60 s and the game start drops them. Active scores always stay.
+        if (r.phase === 'lobby' && !p.host) p.joined = Date.now();
         await this.save();
         this.broadcast();
       }

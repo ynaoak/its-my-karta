@@ -648,25 +648,73 @@ function parseRoom(s) {
     return s;
   }
 }
+// 再接続用の合言葉はタブごと（sessionStorage）に部屋IDで保存する。サーバーにはハッシュだけが残る
+const resumeKey = (id) => 'karuta-resume:' + id;
+function savedResume(id) {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(resumeKey(id)) || 'null');
+    return typeof v?.playerId === 'string' && typeof v?.resume === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+function forgetResume(id) {
+  try {
+    sessionStorage.removeItem(resumeKey(id));
+  } catch {}
+}
+let reconnects = 0,
+  reconnectTimer = 0;
 async function joinRoom(id) {
   if (!/^[a-f0-9]{64}$/.test(id || '')) throw new Error('招待URLを確認してください');
   if (socket && socket.readyState < 2) throw new Error('既に対戦に参加しています');
   const name = $('player-name').value.trim();
   if (!name) throw new Error('名前を入力してください');
   const b = await api(`/api/rooms/${id}/join`, { method: 'POST', data: { name } });
+  try {
+    sessionStorage.setItem(
+      resumeKey(id),
+      JSON.stringify({ playerId: b.playerId, resume: b.resume }),
+    );
+  } catch {}
+  connectRoom(id, b);
+}
+// 再読み込みや通信の切断のあと、同じ参加者として戻る（得点と主催者の役割はそのまま）
+async function resumeRoom(id) {
+  const saved = savedResume(id);
+  if (!saved) return false;
+  let b;
+  try {
+    b = await api(`/api/rooms/${id}/resume`, { method: 'POST', data: saved });
+  } catch (e) {
+    forgetResume(id);
+    throw e;
+  }
+  connectRoom(id, b);
+  return true;
+}
+function connectRoom(id, b) {
+  clearTimeout(reconnectTimer);
+  const same = roomId === id && playerId === b.playerId;
   playerId = b.playerId;
   roomId = id;
-  lastRound = -1;
-  seenTake = undefined;
-  playersSig = '';
+  if (!same) {
+    lastRound = -1;
+    seenTake = undefined;
+    playersSig = '';
+  }
   const url = new URL(`/api/rooms/${id}/ws`, location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('ticket', b.ticket);
-  socket = new WebSocket(url);
-  socket.onmessage = (e) => {
+  const ws = (socket = new WebSocket(url));
+  ws.onopen = () => (reconnects = 0);
+  ws.onmessage = (e) => {
+    if (socket !== ws) return;
     const b = JSON.parse(e.data);
-    if (b.type === 'state') renderGame(b);
-    else if (b.type === 'miss' || b.type === 'error') {
+    if (b.type === 'state') {
+      if (b.phase === 'ended') forgetResume(id);
+      renderGame(b);
+    } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
       $('game-message').textContent = '';
       requestAnimationFrame(() => ($('game-message').textContent = b.message));
@@ -677,13 +725,33 @@ async function joinRoom(id) {
         );
     }
   };
-  socket.onclose = () => {
+  ws.onclose = (e) => {
+    if (socket !== ws) return;
     stopSound();
-    if (game?.phase !== 'ended')
+    if (game?.phase === 'ended') return;
+    if (e.code === 4000) {
       $('game-message').textContent =
-        '接続が切れました。開始後は再参加できません。開始前なら再参加してください。';
+        '別の画面でこの対戦に入り直したため、この画面の接続を切りました。';
+      return;
+    }
+    if (reconnects < 5 && savedResume(id)) {
+      $('game-message').textContent = '接続が切れました。つなぎ直しています。';
+      reconnectTimer = setTimeout(
+        () => {
+          reconnects++;
+          resumeRoom(id).catch(() => {
+            $('game-message').textContent =
+              '接続が切れました。開始前なら、名前を入れてもう一度参加してください。';
+          });
+        },
+        1000 * 2 ** reconnects,
+      );
+      return;
+    }
+    $('game-message').textContent =
+      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
   };
-  socket.onerror = () => notice('対戦に接続できません。期限や接続を確認してください');
+  ws.onerror = () => socket === ws && notice('対戦に接続できません。期限や接続を確認してください');
   $('game').hidden = false;
   notice('');
   document.body.classList.remove('invite-landing');
@@ -706,6 +774,31 @@ $('start-game').onclick = () => send({ type: 'start' });
 $('end-game').onclick = () => {
   if (confirm('対戦を終了して招待URLと対戦データを削除しますか？')) send({ type: 'end' });
 };
+// 配信中は招待URLを伏せておき、必要なときだけ表示する（コピーは常に本物のURL）
+$('reveal-invite').onclick = () => {
+  const on = $('invite-row').classList.toggle('revealed');
+  $('reveal-invite').setAttribute('aria-pressed', String(on));
+  $('reveal-invite').textContent = on ? 'URLを隠す' : 'URLを表示';
+};
+// 名前欄で Enter を押したら、招待で来た人は参加、それ以外は対戦をつくる
+$('player-name').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  $(document.body.classList.contains('invite-landing') ? 'join-room' : 'create-room').click();
+});
+$('room-url').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  $('join-room').click();
+});
+// 勝利条件に関係する設定だけを見せる
+function syncMode() {
+  const mode = $('mode').value;
+  $('duration').closest('label').hidden = mode !== 'time';
+  $('target').closest('label').hidden = mode !== 'target';
+}
+$('mode').addEventListener('change', syncMode);
+syncMode();
 $('copy-invite').onclick = () =>
   navigator.clipboard
     .writeText($('invite').value)
@@ -809,6 +902,8 @@ function sheetCard(c, kind) {
     const text = document.createElement('p');
     text.className = 'ptext';
     if ([...c.text].length > 40) el.classList.add('long');
+    if ([...c.text].length > 110) el.classList.add('xlong');
+    text.classList.toggle('spaced', /\s/.test(c.text));
     text.textContent = c.text;
     el.append(kana, text);
   }
@@ -899,11 +994,46 @@ function shuffle(list) {
   }
   return a;
 }
+// 読み上げ係の進み具合を端末に保存し、同じ札の組み合わせなら続きから読めるようにする
+const tableKey = () => `karuta-table:${account || 'guest'}`,
+  tableSig = (cards) => JSON.stringify(cards.map((c) => [c.kana, c.text]));
+function saveTable() {
+  try {
+    if (table && table.i < table.order.length)
+      localStorage.setItem(
+        tableKey(),
+        JSON.stringify({
+          sig: tableSig(printable()),
+          order: table.order.map((c) => c.kana),
+          i: table.i,
+        }),
+      );
+    else localStorage.removeItem(tableKey());
+  } catch {}
+}
+function savedTable() {
+  try {
+    const t = JSON.parse(localStorage.getItem(tableKey()) || 'null'),
+      cards = printable();
+    if (!t || t.sig !== tableSig(cards) || !(t.i > 0 && t.i < t.order.length)) return null;
+    const order = t.order.map((k) => cards.find((c) => c.kana === k));
+    return order.every(Boolean) && order.length === cards.length ? { order, i: t.i } : null;
+  } catch {
+    return null;
+  }
+}
 function syncTable() {
   if (!$('table-empty')) return;
-  const none = !printable().length;
+  const none = !printable().length,
+    saved = !table && !none && savedTable();
   $('table-empty').hidden = !none;
   $('table-start').disabled = none;
+  $('table-resume').hidden = !saved;
+  if (saved)
+    $('table-resume').textContent = `続きから読む（${saved.i + 1} / ${saved.order.length} 枚目）`;
+  $('table-start').textContent = saved ? '最初から' : '読み上げをはじめる';
+  $('table-start').classList.toggle('primary', !saved);
+  $('table-start').classList.toggle('quiet', !!saved);
   if (none) $('table-status').textContent = NO_CARDS;
   else if (!table) $('table-status').textContent = '';
 }
@@ -962,11 +1092,18 @@ function startTable() {
     syncTable();
     return;
   }
-  const refocus = [$('table-start'), $('table-restart')].includes(document.activeElement);
+  const refocus = [$('table-start'), $('table-restart'), $('table-resume')].includes(
+    document.activeElement,
+  );
   stopSound();
   $('table-status').textContent = unsavedNote();
   table = { order: shuffle(cards), i: 0 };
+  beginTable(refocus);
+}
+function beginTable(refocus) {
   $('table-empty').hidden = true;
+  $('table-resume').hidden = true;
+  saveTable();
   renderTable();
   if (refocus) $('table-next').focus({ preventScroll: true });
   $('table-reader').scrollIntoView({ behavior: motion(), block: 'start' });
@@ -977,15 +1114,25 @@ function stopTable() {
   stopSound();
   releaseScreen();
   table = null;
+  saveTable();
   $('table-reader').hidden = true;
   $('table-start').hidden = false;
   syncTable();
   $('table-start').focus({ preventScroll: true });
 }
 $('table-start').onclick = $('table-restart').onclick = startTable;
+$('table-resume').onclick = () => {
+  const saved = savedTable();
+  if (!saved) return syncTable();
+  stopSound();
+  $('table-status').textContent = unsavedNote();
+  table = saved;
+  beginTable(true);
+};
 $('table-next').onclick = () => {
   if (!table) return;
   table.i++;
+  saveTable();
   renderTable();
   readTable();
   if (table.i >= table.order.length) {
@@ -997,6 +1144,7 @@ $('table-prev').onclick = () => {
   if (!table || table.i === 0) return;
   const wasDone = table.i >= table.order.length;
   table.i--;
+  saveTable();
   renderTable();
   if (wasDone) {
     $('table-next').focus({ preventScroll: true });
@@ -1016,7 +1164,13 @@ $('table-show').onchange = () => table && renderTable();
 function openTable() {
   switchTab(true);
   $('table-play').scrollIntoView({ behavior: motion(), block: 'start' });
-  const target = table ? $('table-next') : $('table-start').hidden ? null : $('table-start');
+  const target = table
+    ? $('table-next')
+    : !$('table-resume').hidden
+      ? $('table-resume')
+      : $('table-start').hidden
+        ? null
+        : $('table-start');
   ($('table-start').disabled || !target ? $('table-play-title') : target).focus({
     preventScroll: true,
   });
@@ -1070,7 +1224,7 @@ function icons() {
   link.id = 'icon-font';
   link.rel = 'stylesheet';
   link.href =
-    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=emoji_events&display=block';
+    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events&display=block';
   link.onload = () =>
     document.fonts
       .load('48px "Material Symbols Outlined"', 'emoji_events')
@@ -1132,6 +1286,19 @@ function fitBoard() {
   board.style.setProperty('--card-w', Math.floor(best[1]) + 'px');
 }
 new ResizeObserver(() => fitBoard()).observe($('board').parentElement);
+// 長い読み札は、札の中に収まるまで文字を少しずつ小さくする
+function fitPrompt() {
+  const text = $('prompt-text'),
+    box = text.closest('.yomi-front');
+  text.style.fontSize = '';
+  if (!box.clientHeight) return;
+  let size = parseFloat(getComputedStyle(text).fontSize);
+  while (box.scrollHeight > box.clientHeight + 1 && size > 12) {
+    size = Math.max(12, size * 0.9);
+    text.style.fontSize = size + 'px';
+  }
+}
+new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
 function flipYomi(back, instant) {
   const flip = $('yomi-flip');
   if (instant || still()) {
@@ -1159,7 +1326,23 @@ function renderPlayers(b) {
     const score = document.createElement('b');
     score.className = 'score';
     score.textContent = `${p.score}枚`;
-    el.append(chipFor(p.id), name, score);
+    el.append(chipFor(p.id), name);
+    // お手つき中の人には印をつける（読み札が変わると外れる）
+    if (p.lockedOut) {
+      el.classList.add('locked');
+      const mark = document.createElement('span'),
+        icon = document.createElement('span'),
+        label = document.createElement('span');
+      mark.className = 'lock-mark';
+      icon.className = 'material-symbols-outlined';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = 'block';
+      label.className = 'visually-hidden';
+      label.textContent = '（お手つき中）';
+      mark.append(icon, label);
+      el.append(mark);
+    }
+    el.append(score);
     $('players').append(el);
   }
 }
@@ -1171,8 +1354,15 @@ function showTake(t, b) {
   const color = colorOf(p.id),
     message = `${who(p)}が『${card.kana}』の札をとった！`;
   $('take-live').textContent = liveNow = message;
-  const toast = $('take-toast');
-  toast.textContent = message;
+  const toast = $('take-toast'),
+    name = document.createElement('span'),
+    rest = document.createElement('span');
+  name.className = 'toast-name';
+  const mine = p.id === playerId;
+  name.textContent = mine ? 'あなた' : p.name;
+  rest.className = 'toast-rest';
+  rest.textContent = `${mine ? '' : 'さん'}が『${card.kana}』の札をとった！`;
+  toast.replaceChildren(name, rest);
   toast.style.setProperty('--pc', color);
   toast.hidden = false;
   toast.getAnimations().forEach((a) => a.cancel());
@@ -1357,7 +1547,8 @@ function renderResults(b) {
   $('take-live').textContent = `${liveNow ? liveNow + ' ' : ''}対戦終了、${win}です`;
 }
 function renderGame(b) {
-  const first = !game || seenTake === undefined;
+  const first = !game || seenTake === undefined,
+    before = first ? null : game.phase;
   liveNow = '';
   game = b;
   clockSkew = b.serverNow - Date.now();
@@ -1393,6 +1584,8 @@ function renderGame(b) {
   setText('prompt-text', t[3]);
   const len = t[3].length;
   $('prompt-text').className = len > 70 ? 'len-l' : len > 30 ? 'len-m' : '';
+  $('prompt-text').classList.toggle('spaced', /\s/.test(t[3]));
+  fitPrompt();
   setText('yomi-back-label', b.phase === 'play' ? '次の読み札' : b.phase === 'ended' ? t[2] : t[3]);
   $('replay').hidden = !(b.phase === 'play' && b.prompt);
   setText('prompt-credit', b.prompt?.credit || '');
@@ -1428,7 +1621,10 @@ function renderGame(b) {
     if (!button.classList.contains('took')) button.classList.toggle('taken', gone);
     if (gone && document.activeElement === button) lost = button;
     button.disabled = gone;
-    button.setAttribute('aria-disabled', String(!gone && (b.phase !== 'play' || !b.prompt)));
+    button.setAttribute(
+      'aria-disabled',
+      String(!gone && (b.phase !== 'play' || !b.prompt || !!b.lockedOut)),
+    );
   }
   if (lost) {
     const i = buttons.indexOf(lost),
@@ -1442,6 +1638,9 @@ function renderGame(b) {
     seenTake = take;
     showTake(b.lastTake, b);
   }
+  if (b.players.some((p) => p.lockedOut)) icons();
+  $('game').classList.toggle('locked', !!b.lockedOut && b.phase === 'play');
+  $('lock-note').hidden = !(b.lockedOut && b.phase === 'play');
   if (!holdPlayers) renderPlayers(b);
   if (fresh) {
     if (lastRound !== b.round) setText('game-message', '');
@@ -1452,6 +1651,9 @@ function renderGame(b) {
       readPrompt();
     } else flipYomi(true, first);
   }
+  if (first && !$('game').contains(document.activeElement))
+    $('game-title').focus({ preventScroll: true });
+  if (before === 'lobby' && b.phase !== 'lobby' && b.phase !== 'ended') startView();
   $('results').hidden = b.phase !== 'ended';
   $('game').classList.toggle('ended', b.phase === 'ended');
   $('leave-room').hidden = b.phase !== 'ended';
@@ -1459,6 +1661,16 @@ function renderGame(b) {
     renderResults(b);
     stopSound();
   }
+}
+// 対戦が始まったら読み札と札を見える位置に出し、フォーカスを最初の札へ移す
+function startView() {
+  const yomi = document.querySelector('.yomi'),
+    top = yomi.getBoundingClientRect().top;
+  if (!document.body.classList.contains('stream-mode') && (top < 0 || top > innerHeight * 0.5))
+    yomi.scrollIntoView({ behavior: motion(), block: 'start' });
+  const active = document.activeElement;
+  if (active === document.body || active === $('start-game') || active === $('game-title'))
+    $('board').querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 setInterval(() => {
   if (!game) return;
@@ -1564,6 +1776,7 @@ async function authChanged() {
   if (account) listCloud().catch(error);
 }
 async function init() {
+  $('auth-status').textContent = 'ログイン設定を確認中…';
   restore();
   if (location.hash === '#table-play') {
     syncTable();
@@ -1588,6 +1801,7 @@ async function init() {
     $('join-room').classList.replace('quiet', 'primary');
     $('player-name').focus();
     notice('名前を入力して「対戦に参加する」を押してください');
+    if (savedResume(room)) act(() => resumeRoom(room));
   }
   try {
     const config = await api('/api/config');
@@ -1627,5 +1841,10 @@ async function init() {
 window.addEventListener('beforeunload', () => {
   persist();
   stopSound();
+});
+// 覚える時間・対戦中に閉じかけたら確認する（戻っても同じ参加者として再接続できる）
+window.addEventListener('beforeunload', (e) => {
+  if (socket?.readyState === 1 && (game?.phase === 'memorize' || game?.phase === 'play'))
+    e.preventDefault();
 });
 init();

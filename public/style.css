@@ -797,6 +797,11 @@ hr {
   word-break: auto-phrase;
   text-wrap: balance;
 }
+/* 分かち書き（スペース区切り）の文は語の途中で折らない */
+#prompt-text.spaced,
+.ptext.spaced {
+  word-break: keep-all;
+}
 .prompt small {
   display: block;
   margin-top: 9px;
@@ -1540,6 +1545,10 @@ footer nav a {
 .yomifuda.long .ptext {
   font-size: 11pt;
 }
+.yomifuda.xlong .ptext {
+  font-size: 8pt;
+  line-height: 1.45;
+}
 .print-hint {
   margin: 0 0 8px;
   font-size: 12px;
@@ -2048,7 +2057,7 @@ body.stream-mode {
 .stream-mode .yomi-front {
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   padding: clamp(16px, 1.7vw, 34px);
   border: 3px solid var(--ink);
   border-left: 14px solid var(--yellow);
@@ -2377,4 +2386,127 @@ body:not(.stream-mode) #game.ended .yomi {
 }
 .stream-mode .game-controls .small-label {
   max-width: none;
+}
+
+/* ---- noscript / 招待URLの伏せ字 / 結果画面 / スマホの参加者一覧 ---- */
+.noscript-banner {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--yellow);
+  color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+  font-weight: 700;
+  text-align: center;
+}
+#auth-status:empty {
+  display: none;
+}
+.invite-mask,
+.invite-reveal {
+  display: none;
+}
+.stream-mode #invite-row:not(.revealed) #invite {
+  display: none;
+}
+.stream-mode #invite-row:not(.revealed) .invite-mask {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: clamp(13px, 1vw, 20px);
+}
+.stream-mode .invite-reveal {
+  display: inline-flex;
+}
+.take-toast .toast-name,
+.take-toast .toast-rest {
+  overflow-wrap: anywhere;
+}
+.stream-mode .take-toast {
+  display: flex;
+  text-overflow: clip;
+}
+.stream-mode .take-toast .toast-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stream-mode .take-toast .toast-rest {
+  flex: none;
+}
+#game.ended #enable-sound,
+#game.ended #game-settings,
+body:not(.stream-mode) #game.ended .players {
+  display: none;
+}
+@media (max-width: 750px) {
+  .in-game .yomi-front {
+    max-height: 40vh;
+    overflow: hidden;
+  }
+}
+@media (max-width: 599px) {
+  body:not(.stream-mode) .players {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 12px 0;
+    padding-bottom: 4px;
+    overscroll-behavior-x: contain;
+  }
+  body:not(.stream-mode) .player {
+    flex: none;
+    max-width: 70vw;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  body:not(.stream-mode) .take-toast {
+    top: auto;
+    bottom: 16px;
+  }
+}
+
+/* ---- お手つき中 ---- */
+.lock-note {
+  margin: 0 0 8px;
+  padding: 4px 10px;
+  width: fit-content;
+  border: 1px dashed var(--red);
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 700;
+}
+.stream-mode .lock-note {
+  display: none;
+}
+#game.locked .board button:not(:disabled) {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}
+.player.locked {
+  border-style: dashed;
+}
+.player.locked .player-name {
+  opacity: 0.6;
+}
+.lock-mark {
+  margin-left: 4px;
+  color: var(--red);
+  vertical-align: middle;
+}
+.lock-mark .material-symbols-outlined {
+  display: none;
+  font-size: 1.2em;
+  line-height: 1;
+}
+.icons-ready .lock-mark .material-symbols-outlined {
+  display: inline-block;
+}
+#game-message:not(:empty) + .lock-note {
+  display: none;
+}
+.stream-mode .player.locked {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
 }

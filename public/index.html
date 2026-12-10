@@ -90,6 +90,11 @@
   </head>
   <body>
     <a class="skip-link" href="#main">本文へ移動</a>
+    <noscript
+      ><p class="noscript-banner">
+        このページはJavaScriptを使います。印刷シートや対戦にはJavaScriptを有効にしてください。
+      </p></noscript
+    >
     <header>
       <a class="brand" href="/"
         ><img
@@ -103,8 +108,7 @@
       <div class="header-end">
         <a class="header-link" href="/set/">紙のセット（事前登録）</a>
         <div id="auth">
-          <span id="auth-status">ログイン設定を確認中…</span
-          ><button id="login" hidden>ログイン</button
+          <span id="auth-status"></span><button id="login" hidden>ログイン</button
           ><button id="logout" hidden class="quiet">ログアウト</button>
         </div>
       </div>
@@ -312,7 +316,13 @@
             <p class="muted create-only">
               編集中のかるたから対戦を作成します。参加する人はログイン不要です。
             </p>
-            <label>名前<input id="player-name" maxlength="20" placeholder="ニックネーム" /></label>
+            <label
+              >名前<input
+                id="player-name"
+                maxlength="20"
+                placeholder="ニックネーム"
+                enterkeyhint="go"
+            /></label>
             <div class="form-grid create-only">
               <label
                 >覚える時間（分）<input
@@ -348,7 +358,10 @@
             <button id="create-room" class="primary full create-only">招待URLをつくって参加</button>
             <hr class="create-only" />
             <label class="create-only"
-              >招待URL または対戦ID<input id="room-url" placeholder="届いたURLを貼り付け" /></label
+              >招待URL または対戦ID<input
+                id="room-url"
+                placeholder="届いたURLを貼り付け"
+                enterkeyhint="go" /></label
             ><button id="join-room" class="quiet full">対戦に参加する</button>
           </section>
           <aside class="panel guide">
@@ -374,7 +387,8 @@
             印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
           </p>
           <div class="inline">
-            <button id="table-start" class="primary">読み上げをはじめる</button
+            <button id="table-resume" class="primary" hidden>続きから読む</button
+            ><button id="table-start" class="primary">読み上げをはじめる</button
             ><button id="table-print" class="quiet">印刷シートを開く</button>
           </div>
           <p id="table-status" class="table-status" role="status"></p>
@@ -421,16 +435,18 @@
           <div class="section-head game-head">
             <div>
               <p id="game-phase" class="eyebrow">待機中</p>
-              <h2 id="game-title">みんなを待っています</h2>
+              <h2 id="game-title" tabindex="-1">みんなを待っています</h2>
             </div>
             <span id="timer" class="pill"></span>
           </div>
           <div id="invite-row" class="inline">
-            <input id="invite" readonly aria-label="招待URL" /><button
-              id="copy-invite"
-              class="quiet"
-            >
-              コピー
+            <input id="invite" readonly aria-label="招待URL" /><span
+              id="invite-mask"
+              class="invite-mask"
+              >招待URLは「コピー」で共有できます</span
+            ><button id="copy-invite" class="quiet">コピー</button
+            ><button id="reveal-invite" class="quiet invite-reveal" aria-pressed="false">
+              URLを表示
             </button>
           </div>
           <div class="inline game-controls">
@@ -474,6 +490,9 @@
             <button id="replay" class="quiet" hidden>もう一度聞く</button>
           </div>
           <p id="game-message" role="status"></p>
+          <p id="lock-note" class="lock-note" aria-hidden="true" hidden>
+            お手つき中：次の読み札まで札はとれません
+          </p>
           <div id="board" class="board"></div>
           <div id="results" hidden></div>
           <p id="take-live" class="visually-hidden" aria-live="polite"></p>

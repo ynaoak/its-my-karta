@@ -97,17 +97,33 @@ try {
     for (const [tag] of text.matchAll(/<script\b[^>]*>/g))
       assert.ok(/type="application\/ld\+json"|\ssrc="/.test(tag), file + ': ' + tag);
   }
-  // Non-HTML responses carry nosniff but no document CSP (the TTS module worker runs WASM).
+  // Non-HTML responses never get the document CSP; worker scripts get no CSP at all
+  // (the TTS module worker runs WASM and takes the policy of its own response).
   const script = await mf.dispatchFetch(site + '/app.js');
   assert.equal(script.headers.get('X-Content-Type-Options'), 'nosniff');
-  assert.equal(script.headers.get('Content-Security-Policy'), null);
+  assert.doesNotMatch(script.headers.get('Content-Security-Policy') ?? '', /script-src/);
+  const ttsWorker = await mf.dispatchFetch(site + '/tts-worker.js');
+  assert.equal(ttsWorker.headers.get('Content-Security-Policy'), null);
   // Static assets bypass the Worker in production; public/_headers covers them.
   const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
+  const rules = (path) => Object.fromEntries(staticHeaders(path));
   for (const path of ['/app.js', '/style.css', '/robots.txt', '/og-image.png', '/tts-worker.js']) {
-    const h = Object.fromEntries(staticHeaders(path));
+    const h = rules(path);
     assert.equal(h['X-Content-Type-Options'], 'nosniff', path);
     assert.equal(h['Referrer-Policy'], 'strict-origin-when-cross-origin', path);
   }
+  // The asset layer's 404.html (any unknown path) gets a strict CSP that forbids framing.
+  const notFoundCsp = rules('/no/such/page')['Content-Security-Policy'];
+  assert.match(notFoundCsp, /^default-src 'none';/);
+  assert.match(notFoundCsp, /frame-ancestors 'none'/);
+  assert.doesNotMatch(notFoundCsp, /script-src/);
+  for (const path of ['/tts-worker.js', '/vendor/ort-wasm-simd-threaded.mjs'])
+    assert.equal(rules(path)['Content-Security-Policy'], null, path);
+  // Icons and social images (not fingerprinted) cache for a day; HTML/JS/CSS revalidate.
+  for (const path of ['/og-image.png', '/og-set.png', '/favicon.svg', '/icon-512.png'])
+    assert.equal(rules(path)['Cache-Control'], 'public, max-age=86400', path);
+  for (const path of ['/app.js', '/style.css', '/set.css', '/404.html', '/font-swap.js'])
+    assert.equal(rules(path)['Cache-Control'], undefined, path);
   assert.equal((await mf.dispatchFetch(site + '/_headers')).status, 404);
   const setPreview = await mf.dispatchFetch('https://preview.example.workers.dev/set/');
   assert.equal(setPreview.status, 200);
@@ -185,7 +201,7 @@ try {
   await staticPage.goto(origin);
   assert.ok(await staticPage.locator('#about').innerText());
   assert.equal(await staticPage.locator('link[rel="canonical"]').getAttribute('href'), site + '/');
-  // No-JS registration: plain form post, 303 back to /set/ with a server-rendered result.
+  // No-JS registration: plain form post, 303 to /set/?registered=1 with a server-rendered result.
   const nojsSet = await nojs.newPage();
   await nojsSet.route('**/*', (r) =>
     new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
@@ -203,20 +219,53 @@ try {
     await nojsSet.locator('meta[name="robots"]').getAttribute('content'),
     'noindex, nofollow',
   );
-  await nojsSet.goto(origin + '/set/');
-  await nojsSet.locator('#set-email').fill('nojs2@example.com');
-  await Promise.all([
-    nojsSet.waitForURL(/\/set\/\?error=consent#register$/),
-    nojsSet
+  // Errors: the /set/ page comes back (400) with the alert box at the top of the form,
+  // focused and in view on a phone, and the submitted values still filled in.
+  const phone = await browser.newContext({
+    javaScriptEnabled: false,
+    viewport: { width: 375, height: 700 },
+  });
+  const nojsErr = await phone.newPage();
+  await nojsErr.route('**/*', (r) =>
+    new URL(r.request().url()).origin === origin ? r.continue() : r.abort(),
+  );
+  await nojsErr.goto(origin + '/set/#register');
+  await nojsErr.locator('#set-email').fill('nojs2@example.com');
+  await nojsErr.locator('#set-message').fill('紙で遊びたい');
+  await nojsErr.locator('#set-use').selectOption('event');
+  const [errResponse] = await Promise.all([
+    nojsErr.waitForResponse((r) => r.url().endsWith('/api/set-requests')),
+    nojsErr
       .locator('#set-form')
       .evaluate((f) => (f.noValidate = true) && f.querySelector('.set-submit').click()),
   ]);
-  assert.match(await nojsSet.locator('#set-error').innerText(), /同意が必要/);
-  assert.equal(await nojsSet.locator('#set-form').isVisible(), true);
+  assert.equal(errResponse.status(), 400);
+  await nojsErr.locator('#set-error').filter({ hasText: '同意が必要' }).waitFor();
+  assert.equal(
+    await nojsErr.locator('#set-error').evaluate((e) => e === document.activeElement),
+    true,
+  );
+  const box = await nojsErr.locator('#set-error').boundingBox();
+  assert.ok(box.y >= 0 && box.y + box.height <= 700, 'alert box is in the viewport');
+  assert.equal(await nojsErr.locator('#set-email').inputValue(), 'nojs2@example.com');
+  assert.equal(await nojsErr.locator('#set-message').inputValue(), '紙で遊びたい');
+  assert.equal(await nojsErr.locator('#set-use').inputValue(), 'event');
+  assert.equal(
+    await nojsErr.locator('meta[name="robots"]').getAttribute('content'),
+    'noindex, nofollow',
+  );
+  // Fix the error and resend from the error page: lands on the success page.
+  await nojsErr.locator('input[name="consent"]').check();
+  await Promise.all([
+    nojsErr.waitForURL(/\/set\/\?registered=1#register$/),
+    nojsErr.locator('.set-submit').click(),
+  ]);
+  assert.match(await nojsErr.locator('#set-ok').innerText(), /登録しました/);
+  await phone.close();
+  // ?error= is no longer a page state: the plain page renders with an empty alert box.
   await nojsSet.goto(origin + '/set/?error=email');
-  assert.equal(await nojsSet.locator('#set-email').getAttribute('aria-invalid'), 'true');
-  await nojsSet.goto(origin + '/set/?error=unknown');
   assert.equal(await nojsSet.locator('#set-error').innerText(), '');
+  assert.equal(await nojsSet.locator('#set-email').getAttribute('aria-invalid'), null);
   // CSP: no violations on the main pages with the (mocked, cross-origin) Clerk SDK loaded.
   for (const path of ['/', '/#table-play', '/set/']) {
     const context = await browser.newContext();

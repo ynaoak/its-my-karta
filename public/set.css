@@ -363,6 +363,12 @@
   border-color: var(--red);
   color: var(--red);
 }
+/* フォーム冒頭の警告欄。送信後に見出しの近くで気づけるようにする */
+.set-page .set-form > .set-error:not(:empty) {
+  margin: 0 0 18px;
+  border-width: 2px;
+  scroll-margin-top: 16px;
+}
 .set-page .set-h3 {
   margin: 8px 0 10px;
   font-size: 19px;

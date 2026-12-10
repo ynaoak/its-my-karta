@@ -125,3 +125,15 @@ test('CSP: Clerkキーがなければ外部スクリプトを許可せず、あ�
     plain.replace('ws://127.0.0.1:8787', 'wss://example.com'),
   );
 });
+test('対戦ルールの範囲エラーは日本語の項目名で返す（内部の識別子を出さない）', () => {
+  const base = { mode: 'time', memorizeSeconds: 0, durationSeconds: 60, target: 1 };
+  for (const [patch, message] of [
+    [{ memorizeSeconds: 1801 }, '覚える時間は0〜30分にしてください'],
+    [{ durationSeconds: 5 }, '対戦時間は10秒〜60分にしてください'],
+    [{ target: 47 }, '目標の枚数は1〜46枚にしてください'],
+  ] as const)
+    assert.throws(
+      () => rules({ ...base, ...patch }),
+      (e: Error) => e.message === message && !/[A-Za-z]/.test(e.message),
+    );
+});

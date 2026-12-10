@@ -1,6 +1,5 @@
 import type { Env } from './types';
 import { clerkDomain } from './auth';
-import { SET_ERRORS } from './setRequests';
 
 export const SITE_ORIGIN = 'https://yondetotte.oshi-katsu.com';
 
@@ -35,18 +34,39 @@ export function contentSecurityPolicy(url: URL, env: Pick<Env, 'CLERK_PUBLISHABL
   return directives.map((d) => d.join(' ')).join('; ');
 }
 
-function setPageState(url: URL) {
-  if (url.pathname !== '/set/' && url.pathname !== '/set/index.html') return null;
-  if (url.searchParams.get('registered') === '1') return { registered: true as const };
-  const code = url.searchParams.get('error');
-  if (code && Object.hasOwn(SET_ERRORS, code)) return { code, error: SET_ERRORS[code] };
-  return null;
+// /set/?registered=1 is where the no-JavaScript form post lands (303 from /api/set-requests).
+function registered(url: URL) {
+  return (
+    (url.pathname === '/set/' || url.pathname === '/set/index.html') &&
+    url.searchParams.get('registered') === '1'
+  );
+}
+
+/** Security headers for every page response; CSP only for HTML documents. */
+export function securityHeaders(headers: Headers, url: URL, env: Env) {
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set(
+    'Permissions-Policy',
+    'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
+  );
+  // HTML documents only: a worker script's own CSP would apply to it (WASM TTS in tests/wasm.mjs).
+  if (headers.get('Content-Type')?.includes('text/html'))
+    headers.set('Content-Security-Policy', contentSecurityPolicy(url, env));
+}
+
+export function noindexRewriter() {
+  return new HTMLRewriter().on('meta[name="robots"]', {
+    element(element) {
+      element.setAttribute('content', 'noindex, nofollow');
+    },
+  });
 }
 
 export async function publicPage(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
-  const setState = setPageState(url);
-  const noindex = url.origin !== SITE_ORIGIN || url.searchParams.has('room') || !!setState;
+  const done = registered(url);
+  const noindex = url.origin !== SITE_ORIGIN || url.searchParams.has('room') || done;
   if (url.pathname === '/index.html') {
     const headers = new Headers({ Location: `${url.origin}/${url.search}` });
     if (noindex) headers.set('X-Robots-Tag', 'noindex, nofollow');
@@ -72,27 +92,15 @@ export async function publicPage(req: Request, env: Env): Promise<Response> {
     headers.delete('Content-Length');
     headers.delete('ETag');
   }
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  headers.set(
-    'Permissions-Policy',
-    'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
-  );
-  // HTML documents only: a worker script's own CSP would apply to it (WASM TTS in tests/wasm.mjs).
-  if (html) headers.set('Content-Security-Policy', contentSecurityPolicy(url, env));
+  securityHeaders(headers, url, env);
   let response = new Response(asset.body, {
     status: asset.status,
     statusText: asset.statusText,
     headers,
   });
   if (rewrite) {
-    let rewriter = new HTMLRewriter().on('meta[name="robots"]', {
-      element(element) {
-        element.setAttribute('content', 'noindex, nofollow');
-      },
-    });
-    // Result of the no-JavaScript form post (303 from /api/set-requests), rendered server-side.
-    if (setState?.registered)
+    let rewriter = noindexRewriter();
+    if (done)
       rewriter = rewriter
         .on('#set-form', {
           element(e) {
@@ -109,21 +117,6 @@ export async function publicPage(req: Request, env: Env): Promise<Response> {
             e.setInnerContent('登録しました。販売開始のお知らせをお送りします。');
           },
         });
-    else if (setState?.error) {
-      const message = setState.error;
-      rewriter = rewriter.on('#set-error', {
-        element(e) {
-          e.setInnerContent(message);
-        },
-      });
-      if (setState.code === 'email')
-        rewriter = rewriter.on('#set-email', {
-          element(e) {
-            e.setAttribute('aria-invalid', 'true');
-            e.setAttribute('aria-describedby', 'set-error');
-          },
-        });
-    }
     response = rewriter.transform(response);
   }
   return response;

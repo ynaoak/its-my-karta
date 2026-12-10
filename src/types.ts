@@ -39,7 +39,11 @@ export class HttpError extends Error {
 export function json(value: unknown, status = 200) {
   return Response.json(value, {
     status,
-    headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' },
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-Robots-Tag': 'noindex, nofollow',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
 export function assert(value: unknown, message: string, status = 400): asserts value {
@@ -83,12 +87,12 @@ export function cards(value: unknown, min = 0): Card[] {
 }
 export function rules(v: any): Rules {
   assert(v && ['all', 'time', 'target'].includes(v.mode), '勝利条件が不正です');
-  for (const [key, min, max] of [
-    ['memorizeSeconds', 0, 1800],
-    ['durationSeconds', 10, 3600],
-    ['target', 1, 46],
+  for (const [key, min, max, message] of [
+    ['memorizeSeconds', 0, 1800, '覚える時間は0〜30分にしてください'],
+    ['durationSeconds', 10, 3600, '対戦時間は10秒〜60分にしてください'],
+    ['target', 1, 46, '目標の枚数は1〜46枚にしてください'],
   ] as const) {
-    assert(Number.isInteger(v[key]) && v[key] >= min && v[key] <= max, `${key}が範囲外です`);
+    assert(Number.isInteger(v[key]) && v[key] >= min && v[key] <= max, message);
   }
   return {
     mode: v.mode,

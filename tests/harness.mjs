@@ -3,23 +3,36 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { build } from 'esbuild';
 import { generateKeyPair, exportSPKI, SignJWT } from 'jose';
 import { readFile } from 'node:fs/promises';
-// Minimal emulation of Workers Static Assets' public/_headers (exact paths and trailing /* only).
+// Emulation of Workers Static Assets' public/_headers: rules in file order, `*` splats and
+// `:name` placeholders, values joined with ", " when set twice, and `! Name` to detach.
 export function parseHeaders(text) {
   const rules = [];
   for (const line of text.split('\n')) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
-    if (!/^\s/.test(line)) rules.push({ pattern: line.trim(), headers: [] });
+    if (!/^\s/.test(line)) {
+      const source = line
+        .trim()
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*')
+        .replace(/:[a-z]\w*/gi, '[^/]+');
+      rules.push({ match: new RegExp('^' + source + '$'), ops: [] });
+    } else if (line.trim().startsWith('! ')) rules.at(-1).ops.push([line.trim().slice(2), null]);
     else {
       const i = line.indexOf(':');
-      rules.at(-1).headers.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+      rules.at(-1).ops.push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
     }
   }
-  return (path) =>
-    rules
-      .filter(({ pattern }) =>
-        pattern.endsWith('/*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern,
-      )
-      .flatMap((r) => r.headers);
+  /** Header ops for a path, merged: [[name, value]]; value null means "delete" (detached). */
+  return (path) => {
+    const out = new Map();
+    for (const rule of rules.filter((r) => r.match.test(path)))
+      for (const [name, value] of rule.ops) {
+        const key = name.toLowerCase();
+        if (value === null) out.set(key, [name, null]);
+        else out.set(key, [name, out.get(key)?.[1] ? out.get(key)[1] + ', ' + value : value]);
+      }
+    return [...out.values()];
+  };
 }
 export async function setup({ engine = false } = {}) {
   const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
@@ -88,7 +101,9 @@ export async function setup({ engine = false } = {}) {
       serviceBindings: {
         ASSETS: async (req) => {
           const res = await serveAsset(req);
-          for (const [k, v] of staticHeaders(new URL(req.url).pathname)) res.headers.set(k, v);
+          for (const [k, v] of staticHeaders(new URL(req.url).pathname))
+            if (v === null) res.headers.delete(k);
+            else res.headers.set(k, v);
           return res;
         },
       },

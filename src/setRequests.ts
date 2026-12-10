@@ -1,4 +1,5 @@
 import { body, json, assert, readLimited, HttpError, type Env } from './types';
+import { securityHeaders, noindexRewriter } from './seo';
 
 const PLANS = ['set', 'speaker', 'undecided'];
 const SETS = ['1', '2-5', '6+'];
@@ -10,13 +11,16 @@ const RATE_WINDOW_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const MAX_BODY = 4_000;
+// Urlencoded Japanese takes 9 bytes per character, so a 500-character message needs ~4.5 KB.
+const FORM_MAX_BODY = 12_000;
 const TOO_LARGE = '送信内容が大きすぎます';
 const BUSY = '短い時間に送信が続いたため受け付けを止めています。';
 
-// Codes for the no-JavaScript form post: /set/?error=<code> renders the message server-side.
+// Messages for the no-JavaScript form post, shown at the top of the re-rendered form.
 export const SET_ERRORS: Record<string, string> = {
   email: 'メールアドレスの形式が正しくありません。入力し直してください。',
   consent: '「お預かりする情報」への同意が必要です。',
+  message: 'ひと言は500文字までにしてください。',
   invalid: '入力内容を確認して、もう一度送信してください。',
   size: '送信内容が大きすぎます。ひと言を短くしてください。',
   busy: BUSY + '10分ほどおいてもう一度お試しください。',
@@ -105,27 +109,27 @@ function errorCode(e: HttpError) {
   if (e.status === 413) return 'size';
   if (e.message.includes('メール')) return 'email';
   if (e.message.includes('同意')) return 'consent';
+  if (e.message.includes('ひと言')) return 'message';
   return 'invalid';
 }
 
-function redirect(req: Request, query: string) {
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: `${new URL(req.url).origin}/set/?${query}#register`,
-      'Cache-Control': 'no-store',
-      'X-Robots-Tag': 'noindex, nofollow',
-    },
-  });
+interface FormFields {
+  email?: string;
+  plan?: string;
+  sets?: string;
+  useCase?: string;
+  message?: string;
+  consent: boolean;
+  hp_field?: string;
 }
 
 // A plain HTML form post (JavaScript disabled) sends urlencoded fields; map them to the JSON shape.
-async function formBody(req: Request) {
-  const f = new URLSearchParams(
-    new TextDecoder().decode(await readLimited(req, MAX_BODY, TOO_LARGE)),
-  );
+// Bodies up to 64 KB are parsed so an over-long message can still be echoed back (truncated).
+async function formFields(req: Request) {
+  const bytes = await readLimited(req, 64_000, TOO_LARGE);
+  const f = new URLSearchParams(new TextDecoder().decode(bytes));
   const text = (name: string) => f.get(name) ?? undefined;
-  return {
+  const fields: FormFields = {
     email: text('email'),
     plan: text('plan'),
     sets: text('sets'),
@@ -134,6 +138,80 @@ async function formBody(req: Request) {
     consent: f.get('consent') === 'on',
     hp_field: text('hp_field'),
   };
+  return { fields, tooLarge: bytes.length > FORM_MAX_BODY };
+}
+
+// The no-JS error page: /set/ re-rendered with the message in the alert box at the top of the form
+// (autofocused, so the browser scrolls to it) and the submitted values filled back in.
+async function renderForm(
+  req: Request,
+  env: Env,
+  e: HttpError,
+  f: FormFields = { consent: false },
+) {
+  const code = errorCode(e);
+  const url = new URL(req.url);
+  const asset = await env.ASSETS.fetch(new Request(url.origin + '/set/'));
+  const headers = new Headers(asset.headers);
+  for (const h of ['Content-Length', 'ETag', 'Last-Modified']) headers.delete(h);
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  if (code === 'busy') headers.set('Retry-After', '600');
+  securityHeaders(headers, url, env);
+  const pick = (v: string | undefined, list: string[]) => (v && list.includes(v) ? v : undefined);
+  const email = (f.email ?? '').slice(0, 254);
+  const plan = pick(f.plan, PLANS);
+  const sets = pick(f.sets, SETS);
+  const useCase = pick(f.useCase, USE_CASES);
+  const message = (f.message ?? '').slice(0, 500);
+  const select = (value: string | undefined): HTMLRewriterElementContentHandlers => ({
+    element(el) {
+      if (!value) return;
+      if (el.getAttribute('value') === value) el.setAttribute('selected', '');
+      else el.removeAttribute('selected');
+    },
+  });
+  const rewriter = noindexRewriter()
+    .on('#set-error', {
+      element(el) {
+        el.setInnerContent(SET_ERRORS[code]);
+        el.setAttribute('autofocus', '');
+      },
+    })
+    .on('#set-email', {
+      element(el) {
+        el.setAttribute('value', email);
+        if (code === 'email') {
+          el.setAttribute('aria-invalid', 'true');
+          el.setAttribute('aria-describedby', 'set-error');
+        }
+      },
+    })
+    .on('input[name="plan"]', {
+      element(el) {
+        if (!plan) return;
+        if (el.getAttribute('value') === plan) el.setAttribute('checked', '');
+        else el.removeAttribute('checked');
+      },
+    })
+    .on('#set-sets option', select(sets))
+    .on('#set-use option', select(useCase))
+    .on('#set-message', {
+      element(el) {
+        el.setInnerContent(message);
+      },
+    })
+    .on('input[name="consent"]', {
+      element(el) {
+        if (f.consent) el.setAttribute('checked', '');
+      },
+    });
+  return rewriter.transform(
+    new Response(asset.body, {
+      status: e.status === 413 || e.status === 429 ? e.status : 400,
+      headers,
+    }),
+  );
 }
 
 export async function setRequests(req: Request, env: Env): Promise<Response> {
@@ -153,12 +231,24 @@ export async function setRequests(req: Request, env: Env): Promise<Response> {
       return res;
     }
   }
+  let fields: FormFields | undefined;
   try {
-    await accept(req, env, await formBody(req));
-    return redirect(req, 'registered=1');
+    const parsed = await formFields(req);
+    fields = parsed.fields;
+    assert(!parsed.tooLarge, TOO_LARGE, 413);
+    await accept(req, env, fields);
+    // Post/Redirect/Get: the success page is /set/?registered=1 (rendered by publicPage).
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: `${new URL(req.url).origin}/set/?registered=1#register`,
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    });
   } catch (e) {
     if (!(e instanceof HttpError)) throw e;
-    return redirect(req, 'error=' + errorCode(e));
+    return renderForm(req, env, e, fields);
   }
 }
 

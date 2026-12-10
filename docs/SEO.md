@@ -19,8 +19,8 @@
   - `frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'`
   - インラインのJavaScriptは置きません。Google Fontsの非同期読み込みは`onload`属性をやめ、`/font-swap.js`が`link[data-font-swap]`を`rel="stylesheet"`に切り替えます。`/set/`のフォーム処理は`/set/form.js`です。JSON-LDの`<script type="application/ld+json">`は実行されないので対象外です
   - CSPはHTMLだけに付けます。TTSのモジュールWorker（`/tts-worker.js`）はWASMを使うため、文書用のポリシーを付けません
-- Workerを通らない静的ファイル（`/app.js`、`/style.css`、画像など）は`public/_headers`で`nosniff`と`Referrer-Policy`を付けます
-- `/set/`の事前登録フォームはJavaScriptなしでも送れます。`action="/api/set-requests" method="post"`で送ると、Workerが`application/x-www-form-urlencoded`をJSONと同じ検証・Originチェック・回数制限・honeypotで受け付け、`303`で`/set/?registered=1#register`か`/set/?error=<email|consent|invalid|size|busy>#register`へ戻します。結果の表示はWorkerがHTMLRewriterで埋め込み、これらのURLは`noindex`です
+- Workerを通らない静的ファイル（`/app.js`、`/style.css`、画像、未知のパスで返す`404.html`）は`public/_headers`で`nosniff`、`Referrer-Policy`、厳しいCSP（`default-src 'none'`、スクリプトなし、`frame-ancestors 'none'`）を付けます。WASMを使うTTSのWorkerスクリプト（`/tts-worker.js`、`/vendor/*`）だけはCSPを外します。指紋つきでないアイコン・OGP画像・`site.webmanifest`は`Cache-Control: public, max-age=86400`、HTML・JS・CSSは既定の再検証のままです。APIのJSONにも`nosniff`を付けます
+- `/set/`の事前登録フォームはJavaScriptなしでも送れます。`action="/api/set-requests" method="post"`で送ると、Workerが`application/x-www-form-urlencoded`をJSONと同じ検証・Originチェック・回数制限・honeypotで受け付けます。成功時は`303`で`/set/?registered=1#register`へ戻し、結果をHTMLRewriterで埋め込みます。エラー時は`/set/`のHTMLをそのまま返し（入力の誤りは400、大きすぎる送信は413、回数制限は429）、フォーム冒頭の警告欄にメッセージを入れて`autofocus`で表示位置まで移動し、入力した値（メールアドレス、選択肢、500字までのひと言、同意）を埋め戻します。どちらも`noindex`・`no-store`です
 - フォントのCSS `@import`をやめ、headでpreconnectと`display=swap`付きstylesheetを読み込み
 
 招待URLはrobots.txtでクロール拒否にしていません。検索エンジンがHTTPのnoindexを読めるようにするためです。noindexはアクセス制御ではありません。かるたの所有権は既存のClerk認証とD1の所有者検証で保護します。

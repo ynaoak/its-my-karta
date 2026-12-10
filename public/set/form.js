@@ -45,10 +45,14 @@ form.addEventListener('submit', async (e) => {
         email.setAttribute('aria-invalid', 'true');
         email.setAttribute('aria-describedby', 'set-error');
         email.focus();
-      }
-    } else err.textContent = r.status === 429 ? busy : fallback;
+      } else err.focus();
+    } else {
+      err.textContent = r.status === 429 ? busy : fallback;
+      err.focus();
+    }
   } catch {
     err.textContent = fallback;
+    err.focus();
   } finally {
     button.disabled = false;
     label.textContent = idle;

@@ -8,7 +8,7 @@
     "build": "node scripts/build.mjs",
     "check": "tsc --noEmit",
     "test": "node --import tsx tests/validation.test.ts && node tests/deployment.test.mjs",
-    "test:browser": "node tests/clerk-browser.mjs && node tests/browser.mjs",
+    "test:browser": "node tests/clerk-browser.mjs && node tests/browser.mjs && node tests/reconnect.mjs",
     "deploy": "npm run build && npm run deploy:check && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
