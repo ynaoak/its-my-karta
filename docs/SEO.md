@@ -11,6 +11,7 @@
 - `?room=...`はWorkerがHTTP `X-Robots-Tag: noindex, nofollow`とHTMLのrobotsメタタグを設定。ブラウザJavaScriptに依存しません
 - 本番origin以外（workers.devのプレビュー、ローカル等）はnoindex、robotsもクロール拒否
 - `/index.html`から`/`へ308リダイレクト。招待用クエリは保持します
+- 静的ページには`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`、`Permissions-Policy`（マイクのみ自サイト許可）、`Content-Security-Policy`（`frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'`）を付与します。`script-src`と`style-src`は意図的に設定していません。ClerkとGoogle Fontsを読み込み、インラインの`onload`を使っているためです
 - フォントのCSS `@import`をやめ、headでpreconnectと`display=swap`付きstylesheetを読み込み
 
 招待URLはrobots.txtでクロール拒否にしていません。検索エンジンがHTTPのnoindexを読めるようにするためです。noindexはアクセス制御ではありません。かるたの所有権は既存のClerk認証とD1の所有者検証で保護します。

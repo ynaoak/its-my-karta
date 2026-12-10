@@ -52,6 +52,18 @@ try {
   assert.match(setHtml, /rel="canonical" href="https:\/\/yondetotte\.oshi-katsu\.com\/set\/"/);
   assert.match(setHtml, /name="robots" content="index, follow/);
   assert.ok(!/"@type": "(Product|Offer|AggregateRating)"/.test(setHtml));
+  for (const res of [setPage, await mf.dispatchFetch(site + '/')]) {
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(res.headers.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+    assert.equal(
+      res.headers.get('Permissions-Policy'),
+      'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
+    );
+    assert.equal(
+      res.headers.get('Content-Security-Policy'),
+      "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+    );
+  }
   const setPreview = await mf.dispatchFetch('https://preview.example.workers.dev/set/');
   assert.equal(setPreview.status, 200);
   assert.match(setPreview.headers.get('X-Robots-Tag'), /noindex/);
@@ -117,7 +129,7 @@ try {
   assert.equal(setMeta.og, site + '/og-set.png');
   assert.equal(setMeta.twitter, site + '/og-set.png');
   assert.equal(setMeta.h1, 1);
-  assert.deepEqual(setMeta.types, ['WebPage', 'BreadcrumbList']);
+  assert.deepEqual(setMeta.types, ['WebSite', 'WebPage', 'BreadcrumbList']);
   assert.equal(setMeta.faq, 5);
   assert.ok(!setMeta.overflow);
   const nojs = await browser.newContext({ javaScriptEnabled: false });

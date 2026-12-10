@@ -79,6 +79,13 @@
         "@context": "https://schema.org",
         "@graph": [
           {
+            "@type": "WebSite",
+            "@id": "https://yondetotte.oshi-katsu.com/#website",
+            "url": "https://yondetotte.oshi-katsu.com/",
+            "name": "わたしのかるた",
+            "inLanguage": "ja"
+          },
+          {
             "@type": "WebPage",
             "@id": "https://yondetotte.oshi-katsu.com/set/#webpage",
             "url": "https://yondetotte.oshi-katsu.com/set/",
@@ -131,7 +138,7 @@
           </p>
           <p class="set-actions">
             <a class="set-button" href="#register">事前登録する（無料）</a>
-            <a class="set-text-link" href="/#table-play">いますぐ自宅で印刷して遊ぶ</a>
+            <a class="set-text-link" href="/#paper">いますぐ自宅で印刷して遊ぶ</a>
           </p>
         </div>
         <div class="set-hero-art" aria-hidden="true">
@@ -229,7 +236,9 @@
         <ol class="set-steps">
           <li>
             <strong>札をつくって保存する</strong>
-            <span>オンラインの札づくり画面で、読み札のことばと画像、声を用意します。</span>
+            <span
+              >オンラインの札づくり画面で、読み札のことばと画像、声を用意します。札の保存には無料のログインが必要です。おためしの札ならログインなしで試せます。</span
+            >
           </li>
           <li>
             <strong>印刷シートを開いて印刷する</strong>
@@ -250,84 +259,111 @@
         <p class="set-p">
           販売を始めるときに、価格・申込方法・受付日をメールでお知らせします。登録しても購入の義務はありません。
         </p>
-        <form class="set-form" id="set-form" novalidate>
-          <noscript><p class="set-note">登録フォームの利用にはJavaScriptが必要です。</p></noscript>
-          <div class="set-field">
-            <label for="set-email">メールアドレス<span class="set-req">必須</span></label>
-            <input
-              id="set-email"
-              name="email"
-              type="email"
-              required
-              autocomplete="email"
-              maxlength="254"
-              inputmode="email"
-            />
+        <div class="set-register-grid">
+          <div class="set-register-main">
+            <form class="set-form" id="set-form" novalidate>
+              <noscript
+                ><p class="set-note">登録フォームの利用にはJavaScriptが必要です。</p></noscript
+              >
+              <div class="set-field">
+                <label for="set-email">メールアドレス<span class="set-req">必須</span></label>
+                <input
+                  id="set-email"
+                  name="email"
+                  type="email"
+                  required
+                  autocomplete="email"
+                  maxlength="254"
+                  inputmode="email"
+                />
+              </div>
+              <fieldset class="set-field">
+                <legend>気になるセット</legend>
+                <label class="set-choice"
+                  ><input type="radio" name="plan" value="set" />音声つき物理かるたセット</label
+                >
+                <label class="set-choice"
+                  ><input
+                    type="radio"
+                    name="plan"
+                    value="speaker"
+                  />読み上げスピーカーつきセット（検討中）</label
+                >
+                <label class="set-choice"
+                  ><input
+                    type="radio"
+                    name="plan"
+                    value="undecided"
+                    checked
+                  />まだ決めていない</label
+                >
+              </fieldset>
+              <div class="set-field">
+                <label for="set-sets">希望する部数</label>
+                <select id="set-sets" name="sets">
+                  <option value="1">1部</option>
+                  <option value="2-5">2〜5部</option>
+                  <option value="6+">6部以上</option>
+                </select>
+              </div>
+              <div class="set-field">
+                <label for="set-use">使う場面</label>
+                <select id="set-use" name="useCase">
+                  <option value="family">家族・親戚</option>
+                  <option value="streamer">配信・ファングッズ</option>
+                  <option value="school">学校・保育・学童</option>
+                  <option value="event">イベント・結婚式</option>
+                  <option value="other">その他</option>
+                </select>
+              </div>
+              <div class="set-field">
+                <label for="set-message">ひと言（任意、500字まで）</label>
+                <textarea id="set-message" name="message" rows="4" maxlength="500"></textarea>
+              </div>
+              <div class="set-trap" aria-hidden="true">
+                <label for="set-website">入力しないでください</label>
+                <input
+                  id="set-website"
+                  name="website"
+                  type="text"
+                  tabindex="-1"
+                  autocomplete="off"
+                />
+              </div>
+              <label class="set-choice set-consent"
+                ><input type="checkbox" name="consent" required /><span
+                  ><a href="#privacy">お預かりする情報</a>に同意します<span class="set-req"
+                    >必須</span
+                  ></span
+                ></label
+              >
+              <button class="primary set-submit" type="submit">
+                <span class="material-symbols-outlined" aria-hidden="true">mail</span
+                ><span class="set-submit-label">メールで事前登録する</span>
+              </button>
+              <p class="set-message set-error" id="set-error" role="alert"></p>
+            </form>
+            <div class="set-success" id="set-success" tabindex="-1" hidden>
+              <p class="set-message set-ok" id="set-ok" role="status"></p>
+              <p class="set-p">
+                確認メールはお送りしていません。販売開始のお知らせをお待ちください。同じメールアドレスで登録し直しても、最初に登録した内容のままになります。
+              </p>
+              <p>
+                <a class="set-text-link" href="/#table-play"
+                  >いまは自宅で印刷して遊べます（読み上げ係モードを開く）</a
+                >
+              </p>
+            </div>
           </div>
-          <fieldset class="set-field">
-            <legend>気になるセット</legend>
-            <label class="set-choice"
-              ><input type="radio" name="plan" value="set" />音声つき物理かるたセット</label
-            >
-            <label class="set-choice"
-              ><input
-                type="radio"
-                name="plan"
-                value="speaker"
-              />読み上げスピーカーつきセット（検討中）</label
-            >
-            <label class="set-choice"
-              ><input type="radio" name="plan" value="undecided" checked />まだ決めていない</label
-            >
-          </fieldset>
-          <div class="set-field">
-            <label for="set-sets">希望する部数</label>
-            <select id="set-sets" name="sets">
-              <option value="1">1部</option>
-              <option value="2-5">2〜5部</option>
-              <option value="6+">6部以上</option>
-            </select>
+          <div class="set-privacy">
+            <h3 class="set-h3" id="privacy">お預かりする情報</h3>
+            <p class="set-p">
+              メールアドレスと、フォームで選んだ内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。登録情報は、販売開始のお知らせを送ったあと、または受付を終了したときに削除します。
+            </p>
+            <!-- TODO: 運営者名と連絡先（メールまたはフォーム）を記載 -->
+            <p class="set-p">削除の依頼先：準備中（公開前に記載します）</p>
           </div>
-          <div class="set-field">
-            <label for="set-use">使う場面</label>
-            <select id="set-use" name="useCase">
-              <option value="family">家族・親戚</option>
-              <option value="streamer">配信・ファングッズ</option>
-              <option value="school">学校・保育・学童</option>
-              <option value="event">イベント・結婚式</option>
-              <option value="other">その他</option>
-            </select>
-          </div>
-          <div class="set-field">
-            <label for="set-message">ひと言（任意、500字まで）</label>
-            <textarea id="set-message" name="message" rows="4" maxlength="500"></textarea>
-          </div>
-          <div class="set-trap" aria-hidden="true">
-            <label for="set-website">入力しないでください</label>
-            <input id="set-website" name="website" type="text" tabindex="-1" autocomplete="off" />
-          </div>
-          <label class="set-choice set-consent"
-            ><input type="checkbox" name="consent" required /><span
-              ><a href="#privacy">お預かりする情報</a>に同意します<span class="set-req"
-                >必須</span
-              ></span
-            ></label
-          >
-          <button class="primary set-submit" type="submit">
-            <span class="material-symbols-outlined" aria-hidden="true">mail</span
-            ><span class="set-submit-label">メールで事前登録する</span>
-          </button>
-          <p class="set-message set-error" id="set-error" role="alert"></p>
-        </form>
-        <div class="set-success" id="set-success" tabindex="-1">
-          <p class="set-message set-ok" id="set-ok" role="status"></p>
         </div>
-        <h3 class="set-h3" id="privacy">お預かりする情報</h3>
-        <p class="set-p">
-          メールアドレスと、フォームで選んだ内容をお預かりします。使い道は、物理かるたセットの販売開始・価格・申込方法のお知らせだけです。第三者に提供しません。削除を希望する場合は、運営者へご連絡ください。登録情報は、販売開始のお知らせを送ったあと、または受付を終了したときに削除します。
-        </p>
-        <!-- TODO: 運営者名と連絡先（メールまたはフォーム）を記載 -->
-        <p class="set-p">削除の依頼先：準備中（公開前に記載します）</p>
       </section>
 
       <section class="set-section" id="faq" aria-labelledby="faq-title">
@@ -410,6 +446,7 @@
             form.reset();
             form.hidden = true;
             ok.textContent = '登録しました。販売開始のお知らせをお送りします。';
+            success.hidden = false;
             success.focus();
           } else if (r.status === 400 && data.error) {
             err.textContent = data.error;

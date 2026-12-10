@@ -1,4 +1,4 @@
-import { body, json, assert, HttpError, type Env } from './types';
+import { body, json, assert, type Env } from './types';
 
 const PLANS = ['set', 'speaker', 'undecided'];
 const SETS = ['1', '2-5', '6+'];
@@ -54,31 +54,37 @@ async function sha256Hex(text: string) {
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-async function limit(req: Request, env: Env, now: number) {
+async function recordHit(req: Request, env: Env, now: number) {
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   const key = await sha256Hex(ip + ':' + new Date(now).toISOString().slice(0, 10));
   await env.DB.prepare('DELETE FROM set_request_hits WHERE at < ?')
     .bind(now - DAY_MS)
     .run();
+  // Insert first, then count including this hit, so concurrent requests cannot slip past the limit.
+  await env.DB.prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)').bind(key, now).run();
   const row = await env.DB.prepare(
     'SELECT COUNT(*) AS n FROM set_request_hits WHERE key = ? AND at >= ?',
   )
     .bind(key, now - RATE_WINDOW_MS)
     .first<{ n: number }>();
-  if ((row?.n ?? 0) >= RATE_LIMIT)
-    throw new HttpError(429, '短い時間に送信が続いたため受け付けを止めています。');
-  await env.DB.prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)').bind(key, now).run();
+  return (row?.n ?? 0) <= RATE_LIMIT;
 }
 
 export async function setRequests(req: Request, env: Env): Promise<Response> {
   assert(req.method === 'POST', 'Method not allowed', 405);
   assert(req.headers.get('Origin') === new URL(req.url).origin, 'Forbidden', 403);
   const now = Date.now();
-  await limit(req, env, now);
   const b = await body(req, 4_000);
   assert(b && typeof b === 'object', 'リクエストが不正です');
-  if (typeof b.website === 'string' && b.website.length > 0) return json({ ok: true }, 201);
-  const r = validateSetRequest(b);
+  const honeypot = typeof b.website === 'string' && b.website.length > 0;
+  // Invalid requests (typos) are rejected without counting toward the rate limit.
+  const r = honeypot ? null : validateSetRequest(b);
+  if (!(await recordHit(req, env, now))) {
+    const res = json({ error: '短い時間に送信が続いたため受け付けを止めています。' }, 429);
+    res.headers.set('Retry-After', '600');
+    return res;
+  }
+  if (!r) return json({ ok: true }, 201);
   await env.DB.prepare(
     `INSERT INTO set_requests (id, email, plan, sets, use_case, message, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)

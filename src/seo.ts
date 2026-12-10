@@ -33,6 +33,18 @@ export async function publicPage(req: Request, env: Env): Promise<Response> {
     headers.delete('Content-Length');
     headers.delete('ETag');
   }
+  // CSP is deliberately limited to non-script directives: the app loads Clerk and Google Fonts
+  // and uses inline onload handlers, so script-src/style-src are not set (see docs/SEO.md).
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  headers.set(
+    'Permissions-Policy',
+    'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)',
+  );
+  headers.set(
+    'Content-Security-Policy',
+    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
+  );
   let response = new Response(asset.body, {
     status: asset.status,
     statusText: asset.statusText,

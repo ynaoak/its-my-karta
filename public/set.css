@@ -456,3 +456,28 @@
     gap: 0;
   }
 }
+
+.set-register-grid {
+  display: block;
+}
+@media (min-width: 960px) {
+  .set-register-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 36em) minmax(0, 26em);
+    gap: 56px;
+    align-items: start;
+  }
+  .set-privacy {
+    position: sticky;
+    top: 24px;
+    padding: 20px 22px 8px;
+    border: 1.5px solid var(--ink);
+    background: var(--paper);
+  }
+  .set-page .set-privacy .set-h3 {
+    margin-top: 0;
+  }
+  .set-table-wrap {
+    max-width: 56em;
+  }
+}

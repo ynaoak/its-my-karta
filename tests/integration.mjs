@@ -261,11 +261,16 @@ try {
   sr = await reg({ ...valid, email: 'rate5@example.com' }, limited);
   assert.equal(sr.status, 429);
   assert.ok((await sr.json()).error);
+  assert.equal(sr.headers.get('Retry-After'), '600');
   assert.equal(await count("WHERE email = 'rate5@example.com'"), 0);
   assert.equal((await reg({ ...valid, website: 'x' }, limited)).status, 429);
   assert.equal((await reg({ ...valid, email: 'other-ip@example.com' })).status, 201);
+  const typo = { 'CF-Connecting-IP': '198.51.100.8' };
+  for (let i = 0; i < 6; i++)
+    assert.equal((await reg({ ...valid, email: 'bad-email' }, typo)).status, 400);
+  assert.equal((await reg({ ...valid, email: 'after-typos@example.com' }, typo)).status, 201);
   const hits = (await db.prepare('SELECT key FROM set_request_hits').all()).results;
-  assert.ok(hits.length >= 6);
+  assert.ok(hits.length >= 7);
   assert.ok(hits.every((h) => /^[a-f0-9]{64}$/.test(h.key)));
   ok();
   console.log(
