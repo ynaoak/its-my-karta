@@ -490,6 +490,9 @@
             <button id="replay" class="quiet" hidden>もう一度聞く</button>
           </div>
           <p id="game-message" role="status"></p>
+          <p id="conn-note" class="lock-note" hidden>
+            接続が切れています。つながると札をとれるようになります
+          </p>
           <p id="lock-note" class="lock-note" aria-hidden="true" hidden>
             お手つき中：次の読み札まで札はとれません
           </p>
@@ -549,7 +552,13 @@
         <details>
           <summary>何人まで一緒に遊べますか？</summary>
           <p>
-            1つの対戦に最大12人まで参加できます。全員が参加したら主催者がスタートしてください。対戦開始後の途中参加や再接続には対応していません。
+            1つの対戦に最大12人まで参加できます。全員が参加したら主催者がスタートしてください。対戦中に再読み込みしたり接続が切れたりしても、同じブラウザのタブなら同じ参加者として自動でつなぎ直します。スタート後に新しい参加者として入ることはできません。
+          </p>
+        </details>
+        <details>
+          <summary>お手つきするとどうなる？</summary>
+          <p>
+            違う札をとると、次の読み札までその人は札をとれません。全員がお手つきになった札は飛ばして次へ進みます。
           </p>
         </details>
         <details>

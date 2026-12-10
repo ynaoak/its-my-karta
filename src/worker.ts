@@ -18,10 +18,14 @@ export default {
       if (req.method !== 'GET' && req.method !== 'HEAD') sameOrigin(req);
       if (req.headers.get('upgrade')) sameOrigin(req);
       if (p === '/api/config' && req.method === 'GET')
-        return json({
-          clerkKey: env.CLERK_PUBLISHABLE_KEY || null,
-          clerkDomain: env.CLERK_PUBLISHABLE_KEY ? clerkDomain(env.CLERK_PUBLISHABLE_KEY) : null,
-        });
+        return json(
+          {
+            clerkKey: env.CLERK_PUBLISHABLE_KEY || null,
+            clerkDomain: env.CLERK_PUBLISHABLE_KEY ? clerkDomain(env.CLERK_PUBLISHABLE_KEY) : null,
+          },
+          200,
+          'no-cache',
+        );
       if (p.startsWith('/api/media/') && (req.method === 'GET' || req.method === 'HEAD'))
         return await serve(req, env, p.slice('/api/media/'.length));
       if (p.startsWith('/api/upload/') && req.method === 'POST') {
@@ -35,10 +39,14 @@ export default {
       if (p === '/api/tts/config' && req.method === 'GET') {
         const approval = await env.MEDIA.get('tts/approval.json');
         if (!approval)
-          return json({
-            ready: false,
-            message: '日本語モデルの配布条件・商用利用条件を管理者が確認するまで無効です',
-          });
+          return json(
+            {
+              ready: false,
+              message: '日本語モデルの配布条件・商用利用条件を管理者が確認するまで無効です',
+            },
+            200,
+            'no-cache',
+          );
         const config = await approval.json<any>();
         assert(
           config.reviewed === true &&
@@ -55,12 +63,16 @@ export default {
         ];
         const available = await Promise.all(required.map((x) => env.MEDIA.head(x)));
         assert(available.every(Boolean), 'モデルファイルがありません', 503);
-        return json({
-          ready: true,
-          modelUrl: '/api/tts/assets/model.onnx',
-          configUrl: '/api/tts/assets/model.onnx.json',
-          credit: config.credit,
-        });
+        return json(
+          {
+            ready: true,
+            modelUrl: '/api/tts/assets/model.onnx',
+            configUrl: '/api/tts/assets/model.onnx.json',
+            credit: config.credit,
+          },
+          200,
+          'no-cache',
+        );
       }
       if (p.startsWith('/api/tts/runtime/') && req.method === 'GET') {
         const key = p.slice('/api/tts/runtime/'.length);
@@ -107,7 +119,7 @@ export default {
           201,
         );
       }
-      const match = p.match(/^\/api\/rooms\/([a-f0-9]{64})\/(join|resume|ws)$/);
+      const match = p.match(/^\/api\/rooms\/([a-f0-9]{64})\/(join|resume|status|ws)$/);
       if (match) {
         let roomId: DurableObjectId;
         try {
@@ -128,6 +140,9 @@ export default {
             }),
           );
         }
+        // Lets a reloaded invite page tell a finished or started game from an open lobby.
+        if (match[2] === 'status' && req.method === 'GET')
+          return room.fetch(new Request('https://room/status'));
         if (match[2] === 'resume' && req.method === 'POST') {
           const b = await body(req, 1_000);
           return room.fetch(

@@ -1,4 +1,6 @@
-// Host reloads mid-play: the page resumes as the same player (score, host role) and can end the game.
+// Reconnect flows: a guest's network drop (offline > 1 s) resumes with score, the host reloads
+// mid-play and can still end the game, wrong tokens fall back to the join form, and invite URLs
+// of a started or finished game show a clear state instead of the join form.
 import { installClerkFixture } from './clerk-fixture.mjs';
 import { existsSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -14,17 +16,33 @@ try {
       (existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : chromium.executablePath()),
     args: ['--no-sandbox'],
   });
-  const errors = [],
-    dialogs = [];
-  const context = await browser.newContext();
-  const host = await context.newPage();
-  host.on('pageerror', (e) => errors.push(e.message));
-  host.on('dialog', (d) => {
-    dialogs.push(d.type());
-    d.accept();
-  });
-  await installClerkFixture(host, tokens.user_host);
-  await host.route('https://fonts.googleapis.com/**', (r) => r.abort());
+  const errors = [];
+  async function page(token = tokens.user_host, context) {
+    const p = await (context || (await browser.newContext())).newPage();
+    p.dialogs = [];
+    p.on('pageerror', (e) => errors.push(e.message));
+    p.on('dialog', (d) => {
+      p.dialogs.push(d.type());
+      d.accept();
+    });
+    await installClerkFixture(p, token);
+    await p.route('https://fonts.googleapis.com/**', (r) => r.abort());
+    return p;
+  }
+  const kanaOf = {
+    'あさの ひかりで きょうも げんき': 'あ',
+    'いちごを みんなで いただきます': 'い',
+    'うみの なみが よんでいる': 'う',
+    'えがおが あつまる たのしい ひ': 'え',
+    'おつきさまに おやすみなさい': 'お',
+  };
+  const myScore = (p, n) =>
+    p.waitForFunction(
+      (n) => document.querySelector('#players .me')?.textContent.includes(String(n)),
+      n,
+      { timeout: 15000 },
+    );
+  const host = await page();
   await host.goto(base);
   await host.locator('#login').click();
   await host.getByText('テスト利用者', { exact: true }).waitFor();
@@ -35,43 +53,59 @@ try {
   await host.locator('#mode').selectOption('all');
   await host.locator('#create-room').click();
   await host.locator('#start-game').waitFor({ state: 'visible' });
-  const room = new URL(await host.locator('#invite').inputValue()).searchParams.get('room');
+  const invite = await host.locator('#invite').inputValue();
+  const room = new URL(invite).searchParams.get('room');
+  // Guest on a phone whose socket we can cut.
+  const guestContext = await browser.newContext({ viewport: { width: 375, height: 700 } });
+  const guest = await page(tokens.user_other, guestContext);
+  let sockets = [];
+  await guest.routeWebSocket(/\/ws\?/, (ws) => {
+    sockets.push(ws);
+    ws.connectToServer();
+  });
+  await guest.goto(invite);
+  await guest.locator('#player-name').fill('ゲスト');
+  await guest.locator('#join-room').click();
+  await host.locator('#players').getByText('ゲスト', { exact: false }).waitFor();
   await host.locator('#start-game').click();
-  await host.locator('#game-phase').filter({ hasText: '対戦中' }).waitFor();
-  const kana = {
-    'あさの ひかりで きょうも げんき': 'あ',
-    'いちごを みんなで いただきます': 'い',
-    'うみの なみが よんでいる': 'う',
-    'えがおが あつまる たのしい ひ': 'え',
-    'おつきさまに おやすみなさい': 'お',
-  }[await host.locator('#prompt-text').innerText()];
+  await guest.locator('#game-phase').filter({ hasText: '対戦中' }).waitFor();
+  const kana = kanaOf[await guest.locator('#prompt-text').innerText()];
   assert.ok(kana);
-  await host.getByRole('button', { name: kana + 'の札', exact: true }).click();
-  const scored = () =>
-    host.evaluate(() =>
-      [...document.querySelectorAll('#players .player')].some((el) => /1/.test(el.textContent)),
-    );
-  await host.waitForFunction(
-    () => document.querySelector('#players .me')?.textContent.includes('1'),
-    null,
-    { timeout: 10000 },
+  await guest.getByRole('button', { name: kana + 'の札', exact: true }).click();
+  await myScore(guest, 1);
+  // 1. Network drop for 5 s: the token is kept, retries back off, 'online' reconnects at once.
+  await guestContext.setOffline(true);
+  for (const ws of sockets) await ws.close({ code: 1006 }).catch(() => ws.close());
+  sockets = [];
+  await guest
+    .locator('#game-message')
+    .filter({ hasText: '接続が切れました。つなぎ直しています…' })
+    .waitFor();
+  await host.waitForTimeout(5000);
+  assert.ok(await guest.evaluate((id) => sessionStorage.getItem('karuta-resume:' + id), room));
+  await guestContext.setOffline(false);
+  const back = Date.now();
+  await host.waitForFunction(() =>
+    [...document.querySelectorAll('#players .player')].every(
+      (el) => !el.textContent.includes('切断'),
+    ),
   );
-  assert.ok(await scored());
-  const saved = await host.evaluate((id) => sessionStorage.getItem('karuta-resume:' + id), room);
-  assert.match(JSON.parse(saved).resume, /^[a-f0-9]{64}$/);
+  assert.ok(Date.now() - back < 5000, "the 'online' event reconnects without waiting");
+  assert.equal(sockets.length, 1, 'resumed on a new socket');
+  await myScore(guest, 1);
+  await guest.waitForTimeout(200);
+  assert.doesNotMatch(await guest.locator('#game-message').innerText(), /つなぎ直しています/);
+  assert.doesNotMatch(await guest.locator('#notice-text').innerText(), /つなぎ直しています/);
+  // 2. Host reload mid-play: confirmation, then the same player (score, host role) comes back.
   await host.reload();
-  assert.ok(dialogs.includes('beforeunload'), 'mid-game reload asks for confirmation');
+  assert.ok(host.dialogs.includes('beforeunload'), 'mid-game reload asks for confirmation');
   await host.locator('#game-phase').filter({ hasText: '対戦中' }).waitFor();
   await host.locator('#end-game').waitFor({ state: 'visible' });
-  await host.waitForFunction(() =>
-    document.querySelector('#players .me')?.textContent.includes('1'),
-  );
-  // A wrong token for the live room is rejected: the token is dropped and the join form stays.
-  const other = await (await browser.newContext()).newPage();
-  other.on('pageerror', (e) => errors.push(e.message));
-  await installClerkFixture(other, tokens.user_other);
-  await other.route('https://fonts.googleapis.com/**', (r) => r.abort());
-  const playerId = JSON.parse(saved).playerId;
+  // 3. A wrong token for the live room: 403, the token is dropped and the join form stays.
+  const other = await page(tokens.user_other);
+  const playerId = JSON.parse(
+    await host.evaluate((id) => sessionStorage.getItem('karuta-resume:' + id), room),
+  ).playerId;
   await other.addInitScript(
     ([id, playerId]) => {
       if (!sessionStorage.getItem('seeded')) {
@@ -85,20 +119,40 @@ try {
     [room, playerId],
   );
   const rejected = other.waitForResponse((r) => r.url().endsWith('/resume'));
-  await other.goto(base + '/?room=' + room);
+  await other.goto(invite);
   assert.equal((await rejected).status(), 403);
   await other.waitForFunction((id) => sessionStorage.getItem('karuta-resume:' + id) === null, room);
   assert.equal(await other.locator('#join-room').isVisible(), true);
   assert.equal(await other.locator('#end-game').isVisible(), false);
+  // 4. The invite URL without a token while the game runs: "already started", no join form.
+  const late = await page(tokens.user_other);
+  await late.goto(invite);
+  await late
+    .locator('#setup-title')
+    .filter({ hasText: 'この対戦はすでに始まっています' })
+    .waitFor();
+  assert.equal(await late.locator('#join-room').isVisible(), false);
+  assert.equal(await late.locator('#room-closed-link').getAttribute('href'), '/');
+  assert.equal(new URL(late.url()).searchParams.has('room'), false);
+  // 5. End: results stay, ?room= leaves the URL, and the token is dropped.
   await host.locator('#end-game').click();
   await host.locator('#results').waitFor({ state: 'visible' });
+  assert.equal(new URL(host.url()).searchParams.has('room'), false);
   assert.equal(
     await host.evaluate((id) => sessionStorage.getItem('karuta-resume:' + id), room),
     null,
   );
+  await guest.locator('#results').waitFor({ state: 'visible' });
+  assert.equal(new URL(guest.url()).searchParams.has('room'), false);
+  // 6. The old invite URL of the finished game: "finished", no join form.
+  const after = await page(tokens.user_other);
+  await after.goto(invite);
+  await after.locator('#setup-title').filter({ hasText: 'この対戦は終了しました' }).waitFor();
+  assert.equal(await after.locator('#join-room').isVisible(), false);
+  assert.equal(new URL(after.url()).searchParams.has('room'), false);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS reconnect: host reload mid-play resumes with score and host role, beforeunload confirm, end game after reload, wrong token rejected',
+    'PASS reconnect: offline drop resumes with score, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
   );
 } finally {
   await browser?.close();

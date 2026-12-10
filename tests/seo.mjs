@@ -27,7 +27,8 @@ try {
   for (const query of ['?room=' + 'a'.repeat(64), '?utm_source=test&room=' + 'a'.repeat(64)]) {
     const r = await mf.dispatchFetch(site + '/' + query);
     assert.match(r.headers.get('X-Robots-Tag'), /noindex/);
-    assert.equal(r.headers.get('Cache-Control'), 'no-store');
+    // no-cache (not no-store) keeps the page eligible for the back/forward cache.
+    assert.equal(r.headers.get('Cache-Control'), 'no-cache');
     assert.match(await r.text(), /name="robots" content="noindex, nofollow"/);
     const head = await mf.dispatchFetch(site + '/' + query, { method: 'HEAD' });
     assert.match(head.headers.get('X-Robots-Tag'), /noindex/);
@@ -43,6 +44,16 @@ try {
   assert.equal(redirected.status, 308);
   assert.equal(redirected.headers.get('Location'), site + '/?room=example');
   const api = await mf.dispatchFetch(site + '/api/config');
+  // Public startup JSON must not block the bf-cache; personal API responses stay no-store.
+  assert.equal(api.headers.get('Cache-Control'), 'no-cache');
+  for (const path of ['/api/voicevox/voices', '/api/tts/config'])
+    assert.equal((await mf.dispatchFetch(site + path)).headers.get('Cache-Control'), 'no-cache');
+  assert.equal(
+    (await mf.dispatchFetch(site + '/api/decks')).headers.get('Cache-Control'),
+    'no-store',
+  );
+  const registeredPage = await mf.dispatchFetch(site + '/set/?registered=1');
+  assert.equal(registeredPage.headers.get('Cache-Control'), 'no-cache');
   assert.match(api.headers.get('X-Robots-Tag'), /noindex/);
   const missing = await mf.dispatchFetch(site + '/does-not-exist');
   assert.equal(missing.status, 404);
@@ -172,7 +183,7 @@ try {
     metadata.structured['@graph'].map((x) => x['@type']),
     ['WebSite', 'WebApplication'],
   );
-  assert.equal(await page.locator('#faq details').count(), 7);
+  assert.equal(await page.locator('#faq details').count(), 8);
   await page.locator('#faq summary').first().click();
   assert.equal(await page.locator('#faq details').first().getAttribute('open'), '');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

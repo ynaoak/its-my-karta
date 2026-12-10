@@ -84,7 +84,8 @@ export async function publicPage(req: Request, env: Env): Promise<Response> {
   if (url.pathname === '/robots.txt') headers.set('Content-Type', 'text/plain; charset=utf-8');
   if (noindex) {
     headers.set('X-Robots-Tag', 'noindex, nofollow');
-    headers.set('Cache-Control', 'no-store');
+    // no-cache, not no-store: these pages hold no personal data and stay bf-cache eligible.
+    headers.set('Cache-Control', 'no-cache');
   }
   const html = !!headers.get('Content-Type')?.includes('text/html');
   const rewrite = noindex && req.method === 'GET' && asset.status === 200 && html;

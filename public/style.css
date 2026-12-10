@@ -8,6 +8,7 @@
   --wash: hsl(60 20.9% 91.6%);
   --tint-green: hsl(80 30% 84.3%);
   --tint-yellow: hsl(52.5 61.5% 94.9%);
+  --tint-red: hsl(4 70% 94%);
   --paper: hsl(50 100% 98.8%);
   --bg: hsl(52.5 33.3% 95.3%);
   --yellow: hsl(49.7 100% 64.7%);
@@ -2260,14 +2261,21 @@ body.stream-mode {
   white-space: nowrap;
 }
 .stream-mode .take-toast {
-  top: clamp(6px, 0.6vw, 12px);
+  display: flex;
+  top: clamp(62px, 4.6vw, 96px);
+  left: 30%;
+  right: 20%;
+  max-width: 50%;
   padding: clamp(8px, 0.8vw, 16px) clamp(20px, 2vw, 40px);
   border-left-width: clamp(10px, 1vw, 20px);
   font-size: clamp(22px, 2.2vw, 44px);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.stream-mode #game.big-deck .take-toast {
+  left: 23%;
+  max-width: 57%;
 }
 .stream-brand {
   display: none;
@@ -2355,15 +2363,6 @@ body:not(.stream-mode) #game.ended .yomi {
     flex-wrap: wrap;
   }
 }
-.stream-mode .take-toast {
-  top: clamp(62px, 4.6vw, 96px);
-  left: 30%;
-  right: 20%;
-  max-width: none;
-}
-.stream-mode #game.big-deck .take-toast {
-  left: 23%;
-}
 .stream-mode .game-controls button,
 .stream-mode .game-controls .button-link,
 .stream-mode .yomi > #replay,
@@ -2377,12 +2376,6 @@ body:not(.stream-mode) #game.ended .yomi {
 .stream-mode .game-settings > .inline {
   flex-wrap: nowrap;
   gap: 8px;
-}
-.stream-mode .take-toast {
-  max-width: 50%;
-}
-.stream-mode #game.big-deck .take-toast {
-  max-width: 57%;
 }
 .stream-mode .game-controls .small-label {
   max-width: none;
@@ -2423,10 +2416,6 @@ body:not(.stream-mode) #game.ended .yomi {
 .take-toast .toast-name,
 .take-toast .toast-rest {
   overflow-wrap: anywhere;
-}
-.stream-mode .take-toast {
-  display: flex;
-  text-overflow: clip;
 }
 .stream-mode .take-toast .toast-name {
   min-width: 0;
@@ -2478,35 +2467,48 @@ body:not(.stream-mode) #game.ended .players {
   font-size: 13px;
   font-weight: 700;
 }
-.stream-mode .lock-note {
+.stream-mode #lock-note {
   display: none;
 }
-#game.locked .board button:not(:disabled) {
+.stream-mode #conn-note {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 61;
+  margin: 0;
+  transform: translateX(-50%);
+  background: var(--paper);
+  font-size: clamp(14px, 1.1vw, 22px);
+}
+#game.locked .board button:not(:disabled),
+#game.offline .board button:not(:disabled) {
   opacity: 0.45;
   filter: grayscale(0.6);
 }
+/* お手つき中の行：文字は薄くせず、背景と内側の線と印で示す */
 .player.locked {
-  border-style: dashed;
+  background: var(--tint-red);
+  box-shadow: inset 0 0 0 2px var(--red);
 }
-.player.locked .player-name {
-  opacity: 0.6;
+.player.me.locked {
+  background: var(--yellow);
 }
 .lock-mark {
-  margin-left: 4px;
   color: var(--red);
-  vertical-align: middle;
 }
 .lock-mark .material-symbols-outlined {
   display: none;
-  font-size: 1.2em;
+  margin-right: 0.2em;
+  font-size: 1.15em;
   line-height: 1;
+  vertical-align: -0.2em;
 }
 .icons-ready .lock-mark .material-symbols-outlined {
   display: inline-block;
 }
-#game-message:not(:empty) + .lock-note {
+#game-message:not(:empty) ~ #lock-note {
   display: none;
 }
-.stream-mode .player.locked {
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+.lock-note {
+  word-break: auto-phrase;
 }

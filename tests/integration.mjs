@@ -217,7 +217,7 @@ try {
   const miss = await rg.wait((e) => e.type === 'miss');
   assert.deepEqual(miss, {
     type: 'miss',
-    message: 'お手つき。この札は次の札まで取れません',
+    message: 'お手つき。次の読み札まで札はとれません',
     lockedOut: true,
     round: state.round,
   });
@@ -230,7 +230,7 @@ try {
   rg.ws.send(JSON.stringify({ type: 'tap', card: kanaOf(state), round: state.round }));
   assert.deepEqual(await rg.wait((e) => e.type === 'error'), {
     type: 'error',
-    message: 'お手つきのため、次の札まで取れません',
+    message: 'お手つき中です。次の読み札まで待ってください',
     lockedOut: true,
   });
   rh.ws.send(JSON.stringify({ type: 'tap', card: kanaOf(state), round: state.round }));
@@ -243,6 +243,13 @@ try {
     m.ws.send(JSON.stringify({ type: 'tap', card: wrong(state), round: state.round }));
   const skipped = await rg.wait((e) => e.type === 'state' && e.round === 3 && e.prompt);
   assert.equal(skipped.taken.length, 1);
+  assert.deepEqual(
+    { ...skipped.lastSkip, at: typeof skipped.lastSkip.at },
+    { card: kanaOf(state), round: 2, reason: 'allLocked', at: 'number' },
+  );
+  // Only one card is left, so the skipped card may (and must) be read again.
+  assert.equal(kanaOf(skipped), kanaOf(state));
+  assert.ok(skipped.cardTimeoutAt > Date.now());
   rh.ws.close();
   await rg.wait(
     (e) => e.type === 'state' && e.players.find((p) => p.id === rh.id)?.connected === false,
@@ -298,6 +305,95 @@ try {
   rh3.ws.send(JSON.stringify({ type: 'end' }));
   await rg.wait((e) => e.phase === 'ended' && e.reason === 'host');
   await gone(rr.id);
+  // Stalls: a disconnect that leaves only locked players, and the per-card timeout, both skip
+  // the card (lastSkip) and the skipped card is not read again next.
+  const four = [
+    ...cards,
+    { kana: 'う', text: 'うみのおと', image },
+    { kana: 'え', text: 'えのぐばこ', image },
+  ];
+  const sk = await json('/api/rooms', {
+    method: 'POST',
+    data: {
+      cards: four,
+      rules: { mode: 'all', memorizeSeconds: 0, durationSeconds: 10, target: 1 },
+      ttl: 120,
+    },
+  });
+  const sh = await join(sk.id, 'user_host', '主催'),
+    s1 = await join(sk.id, null, 'ひとり'),
+    s2 = await join(sk.id, null, 'ふたり');
+  sh.ws.send(JSON.stringify({ type: 'start' }));
+  const textToKana = (t) => four.find((c) => c.text === t).kana;
+  let st = await sh.wait((e) => e.phase === 'play' && e.prompt);
+  const miss1 = four.find((c) => c.text !== st.prompt.text).kana;
+  for (const m of [sh, s1])
+    m.ws.send(JSON.stringify({ type: 'tap', card: miss1, round: st.round }));
+  await sh.wait((e) => e.type === 'state' && e.players.filter((p) => p.lockedOut).length === 2);
+  s2.ws.close();
+  const afterDrop = await sh.wait((e) => e.type === 'state' && e.lastSkip?.round === st.round);
+  assert.equal(afterDrop.lastSkip.reason, 'allLocked');
+  assert.equal(afterDrop.lastSkip.card, textToKana(st.prompt.text));
+  assert.equal(afterDrop.taken.length, 0);
+  let next = await sh.wait((e) => e.type === 'state' && e.round === st.round + 1 && e.prompt);
+  assert.notEqual(textToKana(next.prompt.text), afterDrop.lastSkip.card);
+  assert.ok(next.players.every((p) => !p.lockedOut));
+  await ns.get(ns.idFromString(sk.id)).fetch('https://room/__cardTimeout');
+  const timedOut = await sh.wait((e) => e.type === 'state' && e.lastSkip?.round === next.round);
+  assert.equal(timedOut.lastSkip.reason, 'timeout');
+  assert.equal(timedOut.lastSkip.card, textToKana(next.prompt.text));
+  assert.equal(timedOut.prompt, null);
+  assert.equal(timedOut.cardTimeoutAt, 0);
+  const third = await sh.wait((e) => e.type === 'state' && e.round === next.round + 1 && e.prompt);
+  assert.notEqual(textToKana(third.prompt.text), timedOut.lastSkip.card);
+  sh.ws.send(JSON.stringify({ type: 'end' }));
+  await s1.wait((e) => e.phase === 'ended');
+  await gone(sk.id);
+  // A guest whose socket is down when the host starts keeps the seat and can resume.
+  const seat = await room();
+  assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'lobby' });
+  const seatHost = await join(seat.id, 'user_host', '主催'),
+    seatGuest = await join(seat.id, null, 'おくれて');
+  seatGuest.ws.close();
+  await seatHost.wait(
+    (e) => e.type === 'state' && e.players.find((p) => p.id === seatGuest.id)?.connected === false,
+  );
+  seatHost.ws.send(JSON.stringify({ type: 'start' }));
+  const started = await seatHost.wait((e) => e.phase === 'play');
+  assert.equal(started.players.find((p) => p.id === seatGuest.id)?.connected, false);
+  assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'play' });
+  const seatBack = await json(`/api/rooms/${seat.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: seatGuest.id, resume: seatGuest.resume },
+  });
+  const seatWs = await api(`/api/rooms/${seat.id}/ws?ticket=${seatBack.ticket}`, {
+    user: null,
+    headers: { Upgrade: 'websocket' },
+  });
+  assert.equal(seatWs.status, 101);
+  const seatAgain = monitor(seatWs.webSocket);
+  const rejoined = await seatAgain.wait((e) => e.type === 'state');
+  assert.equal(rejoined.players.find((p) => p.id === seatGuest.id).connected, true);
+  // A seat that no longer exists after the start, and new joins: "already started" (409).
+  for (const res of [
+    await api(`/api/rooms/${seat.id}/resume`, {
+      method: 'POST',
+      user: null,
+      data: { playerId: 'gone', resume: 'a'.repeat(64) },
+    }),
+    await api(`/api/rooms/${seat.id}/join`, { method: 'POST', user: null, data: { name: '後' } }),
+  ]) {
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'この対戦はすでに始まっています');
+  }
+  seatHost.ws.send(JSON.stringify({ type: 'end' }));
+  await seatAgain.wait((e) => e.phase === 'ended');
+  await gone(seat.id);
+  // Status of a finished room (deleted) and of an ID this namespace never issued.
+  assert.equal((await api(`/api/rooms/${seat.id}/status`, { user: null })).status, 410);
+  assert.equal((await api(`/api/rooms/${'0'.repeat(64)}/status`, { user: null })).status, 404);
+  ok();
   // A 64-hex string that is not an ID this namespace issued: 404, not 500.
   const fake = await api(`/api/rooms/${'0'.repeat(64)}/join`, {
     method: 'POST',

@@ -36,11 +36,13 @@ export class HttpError extends Error {
     super(message);
   }
 }
-export function json(value: unknown, status = 200) {
+// no-store by default (tickets, decks, personal data). Public, user-independent JSON such as
+// /api/config passes 'no-cache' so the page stays eligible for the back/forward cache.
+export function json(value: unknown, status = 200, cache: 'no-store' | 'no-cache' = 'no-store') {
   return Response.json(value, {
     status,
     headers: {
-      'Cache-Control': 'no-store',
+      'Cache-Control': cache,
       'X-Robots-Tag': 'noindex, nofollow',
       'X-Content-Type-Options': 'nosniff',
     },

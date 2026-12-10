@@ -31,7 +31,17 @@ interface Room {
   nextAt: number;
   reason?: string;
   lastTake?: { card: string; player: string; round: number; at: number };
+  /** When the current card was read (for CARD_TIMEOUT_MS). */
+  readAt?: number;
+  /** The last card that went untaken; it stays on the board but is not drawn again right away. */
+  lastSkip?: { card: string; round: number; reason: 'allLocked' | 'timeout'; at: number };
 }
+/** A read card that nobody takes within this time is put back so the round cannot stall. */
+export const CARD_TIMEOUT_MS = 30_000;
+/** Pause between a take/skip and the next card. */
+const NEXT_CARD_MS = 1500;
+/** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
+const SEAT_GRACE_MS = 60_000;
 function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(32))]
     .map((x) => x.toString(16).padStart(2, '0'))
@@ -88,6 +98,8 @@ export class KarutaRoom extends DurableObject<Env> {
         : null,
       reason: r.reason,
       lastTake: r.lastTake ?? null,
+      lastSkip: r.lastSkip ?? null,
+      cardTimeoutAt: r.phase === 'play' && r.current && r.readAt ? r.readAt + CARD_TIMEOUT_MS : 0,
     };
   }
   private send(ws: WebSocket, v: unknown) {
@@ -110,17 +122,37 @@ export class KarutaRoom extends DurableObject<Env> {
     if (r.phase === 'play') {
       if (r.gameEnd) times.push(r.gameEnd);
       if (r.nextAt) times.push(r.nextAt);
+      if (r.current && r.readAt) times.push(r.readAt + CARD_TIMEOUT_MS);
     }
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1, Math.min(...times)));
   }
   private choose() {
     const r = this.room!;
-    const available = r.cards.filter((c) => !r.taken.includes(c.id));
+    let available = r.cards.filter((c) => !r.taken.includes(c.id));
+    // A card that just went untaken is not read again immediately (unless it is the last one).
+    if (available.length > 1 && r.lastSkip?.round === r.round)
+      available = available.filter((c) => c.id !== r.lastSkip!.card);
     if (available.length) {
       r.current = available[crypto.getRandomValues(new Uint32Array(1))[0] % available.length].id;
       r.round++;
+      r.readAt = Date.now();
     }
     r.nextAt = 0;
+  }
+  /** Put the current card back on the board (untaken) and read the next one shortly. */
+  private skip(reason: 'allLocked' | 'timeout', now = Date.now()) {
+    const r = this.room!;
+    if (r.phase !== 'play' || !r.current) return;
+    r.lastSkip = { card: r.current, round: r.round, reason, at: now };
+    r.current = undefined;
+    r.readAt = undefined;
+    r.nextAt = now + NEXT_CARD_MS;
+  }
+  /** Every connected player has missed this card: nobody can take it, so move on. */
+  private skipIfAllLocked(now = Date.now()) {
+    const r = this.room!;
+    const connected = r.players.filter((x) => x.connected);
+    if (connected.length && connected.every((x) => locked(r, x))) this.skip('allLocked', now);
   }
   private async finish(reason: string) {
     const r = this.room!;
@@ -160,6 +192,8 @@ export class KarutaRoom extends DurableObject<Env> {
       await this.finish('time');
       return;
     }
+    if (r.phase === 'play' && r.current && r.readAt && now >= r.readAt + CARD_TIMEOUT_MS)
+      this.skip('timeout', now);
     if (r.phase === 'play' && r.nextAt && now >= r.nextAt) this.choose();
   }
   async fetch(req: Request) {
@@ -195,10 +229,11 @@ export class KarutaRoom extends DurableObject<Env> {
         await this.advance();
         const r = await this.load();
         assert(r && r.phase !== 'ended', 'この対戦は終了または期限切れです', 410);
+        if (path === '/status') return json({ phase: r.phase }, 200, 'no-cache');
         if (path === '/join') {
-          assert(r.phase === 'lobby', '対戦開始後は参加できません', 409);
+          assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
           r.players = r.players.filter(
-            (p) => p.connected || p.host || Date.now() - p.joined < 60000,
+            (p) => p.connected || p.host || Date.now() - p.joined < SEAT_GRACE_MS,
           );
           const b = await body(req);
           assert(
@@ -233,12 +268,14 @@ export class KarutaRoom extends DurableObject<Env> {
         if (path === '/resume') {
           // Re-attach as the same player in any phase (reload or network drop): keeps id, score, host.
           const b = await body(req);
-          const p =
-            typeof b.playerId === 'string' && typeof b.resume === 'string' && b.resume.length === 64
-              ? r.players.find((x) => x.id === b.playerId)
-              : undefined;
+          const p = r.players.find((x) => x.id === b.playerId);
+          // The seat is gone (dropped before the start): joining is closed, so say so plainly.
+          assert(p || r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
           assert(
-            p?.resume && p.resume === (await sha256(b.resume)),
+            p?.resume &&
+              typeof b.resume === 'string' &&
+              b.resume.length === 64 &&
+              p.resume === (await sha256(b.resume)),
             '再接続できません。もう一度参加してください',
             403,
           );
@@ -301,7 +338,11 @@ export class KarutaRoom extends DurableObject<Env> {
             r.players.some((x) => x.host && x.connected),
             '主催者が未接続です',
           );
-          r.players = r.players.filter((x) => x.connected || x.host);
+          // Keep seats that dropped only moments ago: they can still resume (shown as 切断).
+          const now = Date.now();
+          r.players = r.players.filter(
+            (x) => x.connected || x.host || (x.resume && now - x.joined < SEAT_GRACE_MS),
+          );
           r.phase = 'memorize';
           r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
           r.lastTake = undefined;
@@ -323,7 +364,7 @@ export class KarutaRoom extends DurableObject<Env> {
           if (locked(r, p)) {
             this.send(ws, {
               type: 'error',
-              message: 'お手つきのため、次の札まで取れません',
+              message: 'お手つき中です。次の読み札まで待ってください',
               lockedOut: true,
             });
             return;
@@ -332,15 +373,12 @@ export class KarutaRoom extends DurableObject<Env> {
             p.lockedRound = r.round;
             this.send(ws, {
               type: 'miss',
-              message: 'お手つき。この札は次の札まで取れません',
+              message: 'お手つき。次の読み札まで札はとれません',
               lockedOut: true,
               round: r.round,
             });
             // Everyone connected missed: the card stays on the board and the next one is read.
-            if (r.players.every((x) => !x.connected || locked(r, x))) {
-              r.current = undefined;
-              r.nextAt = now + 1500;
-            }
+            this.skipIfAllLocked(now);
             await this.save();
             await this.schedule();
             this.broadcast();
@@ -350,7 +388,8 @@ export class KarutaRoom extends DurableObject<Env> {
           p.score++;
           r.lastTake = { card: r.current, player: p.id, round: r.round, at: now };
           r.current = undefined;
-          r.nextAt = now + 1500;
+          r.readAt = undefined;
+          r.nextAt = now + NEXT_CARD_MS;
           if (r.taken.length === r.cards.length) {
             await this.finish('all');
             return;
@@ -384,10 +423,13 @@ export class KarutaRoom extends DurableObject<Env> {
       // Ignore the close of a socket that a resumed connection already replaced.
       if (p && (!p.conn || p.conn === a?.conn)) {
         p.connected = false;
-        // Lobby seats stay for a short grace period so a reload can resume; /join prunes them
-        // after 60 s and the game start drops them. Active scores always stay.
+        // Lobby seats stay for SEAT_GRACE_MS so a reload can resume (also across the game start);
+        // /join prunes them after that. Active scores always stay.
         if (r.phase === 'lobby' && !p.host) p.joined = Date.now();
+        // The players still connected may all have missed this card already.
+        this.skipIfAllLocked();
         await this.save();
+        await this.schedule();
         this.broadcast();
       }
     });

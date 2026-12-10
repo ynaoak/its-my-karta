@@ -121,6 +121,16 @@ try {
   await streamer.locator('#demo').click();
   await streamer.locator('#play-tab').click();
   await streamer.locator('#player-name').fill('配信者');
+  // 覚える時間が空のまま作ろうとすると、その欄へ戻して知らせる
+  await streamer.locator('#memorize').fill('');
+  await streamer.locator('#create-room').click();
+  await streamer
+    .locator('#notice-text')
+    .filter({ hasText: '覚える時間を入力してください' })
+    .waitFor();
+  assert.equal(await streamer.evaluate(() => document.activeElement?.id), 'memorize');
+  assert.equal(await streamer.locator('#memorize').getAttribute('aria-invalid'), 'true');
+  assert.equal(await streamer.locator('#start-game').isHidden(), true);
   await streamer.locator('#memorize').fill('0');
   await streamer.locator('#mode').selectOption('target');
   await streamer.locator('#target').fill('2');
@@ -130,6 +140,10 @@ try {
   await streamer.locator('#start-game').waitFor({ state: 'visible' });
   // 参加直後はフォーカスが本文の先頭に落ちず、対戦の見出しへ移る
   await streamer.waitForFunction(() => document.activeElement?.id === 'game-title');
+  assert.equal(
+    await streamer.evaluate(() => document.activeElement.matches(':focus-visible')),
+    false,
+  );
   const listener = await page();
   await listener.setViewportSize({ width: 375, height: 700 });
   const invite2 = await streamer.locator('#invite').inputValue();
@@ -264,10 +278,32 @@ try {
       );
       await listener.locator('#players .player.locked').filter({ hasText: '配信者' }).waitFor();
       assert.equal(await listener.locator('#players .player.locked').count(), 1);
+      // 印があっても文字は薄くせず、名前の欄の幅も色の帯も変えない
+      assert.deepEqual(
+        await streamer.evaluate(() => {
+          const row = document.querySelector('#players .player.locked'),
+            other = document.querySelector('#players .player:not(.locked) .player-name'),
+            name = row.querySelector('.player-name');
+          let opacity = 1;
+          for (let e = name; e && e !== document.body; e = e.parentElement)
+            opacity *= Number(getComputedStyle(e).opacity);
+          return [
+            opacity,
+            Math.abs(name.getBoundingClientRect().width - other.getBoundingClientRect().width) <= 1,
+            getComputedStyle(row).borderLeftStyle,
+          ];
+        }),
+        [1, true, 'solid'],
+      );
     } else await streamer.emulateMedia({ reducedMotion: 'reduce' });
     await listener.getByRole('button', { name: k + 'の札', exact: true }).click();
     const message = `リスナーさんが『${k}』の札をとった！`;
     await streamer.locator('#take-toast').filter({ hasText: message }).waitFor();
+    // 読み札が変わったら、得点の演出を待たずにお手つきの印を外す
+    if (round === 1)
+      await streamer
+        .locator('#players .player.locked')
+        .waitFor({ state: 'detached', timeout: 1000 });
     await streamer.locator('.take-badge').filter({ hasText: 'リスナーさん' }).first().waitFor();
     assert.ok((await streamer.locator('#take-live').innerText()).startsWith(message));
     await streamer
@@ -288,6 +324,10 @@ try {
   // 勝者を読み上げ、最後に札を押した人のフォーカスは結果見出しへ移る
   await listener.locator('#results h2').waitFor();
   await listener.waitForFunction(() => document.activeElement?.matches('#results h2'));
+  assert.equal(
+    await listener.evaluate(() => document.activeElement.matches(':focus-visible')),
+    false,
+  );
   assert.match(await listener.locator('#take-live').innerText(), /あなたの勝ち/);
   assert.match(await streamer.locator('#take-live').innerText(), /リスナーさんの勝ち/);
   assert.equal(await noOverflow(), true);
@@ -362,6 +402,31 @@ try {
   await longp.setViewportSize({ width: 375, height: 700 });
   await longp.waitForTimeout(100);
   assert.deepEqual(await fits(), [200, true, true]);
+  // ひとりでお手つきすると全員お手つき扱いになり、札を飛ばしたことを知らせる
+  const said = await longp.locator('#prompt-text').innerText();
+  const wrongCard = await longp.evaluate(
+    (k) =>
+      [...document.querySelectorAll('#board button:not(:disabled)')]
+        .map((b) => b.getAttribute('aria-label'))
+        .find((l) => l !== k + 'の札'),
+    [...said][0],
+  );
+  await longp.getByRole('button', { name: wrongCard, exact: true }).click();
+  await longp.locator('#take-toast').filter({ hasText: '全員お手つきのため次の札へ' }).waitFor();
+  assert.equal(await longp.locator('#take-live').innerText(), '全員お手つきのため次の札へ');
+  // 接続が切れている間は札を押せない表示にし、次の状態で元に戻す
+  await longp.locator('#yomi-flip:not(.is-back)').waitFor();
+  await longp.evaluate(() => window.setConnectionState('reconnecting'));
+  await longp.locator('#conn-note').waitFor();
+  assert.equal(
+    await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count(),
+    0,
+  );
+  await longp.evaluate(() => window.setConnectionState('open'));
+  await longp.locator('#conn-note').waitFor({ state: 'hidden' });
+  assert.ok(
+    (await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count()) > 0,
+  );
   await longp.close();
   checks++;
   await host.locator('#editor-tab').click();
@@ -403,6 +468,12 @@ try {
   await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
   assert.equal(await paper.locator('#table-text').innerText(), order);
   assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-next');
+  // 「やめる」でも位置は残り、「最初から」で読み直すと消える
+  await paper.locator('#table-stop').click();
+  await paper.locator('#table-resume').filter({ hasText: '2 / 5 枚目' }).waitFor();
+  assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-resume');
+  await paper.locator('#table-resume').click();
+  await paper.locator('#table-progress').filter({ hasText: '2 / 5 枚目' }).waitFor();
   await paper.locator('#table-stop').click();
   await paper.locator('#table-reader').waitFor({ state: 'hidden' });
   await paper.locator('#table-start').click();
@@ -411,6 +482,12 @@ try {
   assert.equal(await paper.locator('#table-announce').innerText(), 'すべての札を読みました');
   await paper.locator('#table-restart').waitFor({ state: 'visible' });
   assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-restart');
+  assert.equal(
+    await paper.evaluate(() =>
+      Object.keys(localStorage).some((k) => k.startsWith('karuta-table:')),
+    ),
+    false,
+  );
   checks++;
   await paper.locator('#table-print').click();
   await paper.locator('#print-sheet').waitFor({ state: 'visible' });
