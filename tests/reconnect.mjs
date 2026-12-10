@@ -62,7 +62,7 @@ try {
   let sockets = [];
   await guest.routeWebSocket(/\/ws\?/, (ws) => {
     sockets.push(ws);
-    const server = ws.connectToServer();
+    const server = (ws.server = ws.connectToServer());
     ws.onMessage((m) => !ws.hole && server.send(m));
     server.onMessage((m) => !ws.hole && ws.send(m));
     ws.onClose((code, reason) => server.close({ code, reason }).catch(() => {}));
@@ -152,6 +152,19 @@ try {
     .waitFor({ timeout: 8000 });
   assert.ok(Date.now() - tappedAt <= 8000, 'a tap without an answer is noticed within ~6 s');
   await recovered(tappedAt, 20000);
+  // 1e. The server gave up on the socket (code 4001, idle sweep): resume, same seat and score.
+  const before4001 = sockets.length;
+  for (const ws of sockets.splice(0)) {
+    await ws.close({ code: 4001, reason: '応答がありません' }).catch(() => {});
+    await ws.server.close({ code: 4001 }).catch(() => {});
+  }
+  const closedAt = Date.now();
+  await guest.waitForFunction(() => document.querySelector('#game.offline'), null, {
+    timeout: 5000,
+  });
+  await recovered(closedAt, 10000);
+  assert.equal(sockets.length, 1, 'resumed on a new socket after 4001');
+  assert.ok(before4001 >= 1);
   // 2. Host reload mid-play: confirmation, then the same player (score, host role) comes back.
   await host.reload();
   assert.ok(host.dialogs.includes('beforeunload'), 'mid-game reload asks for confirmation');
@@ -221,9 +234,39 @@ try {
   assert.equal(await after.locator('#player-name').isVisible(), false);
   assert.equal(await after.locator('#game').isVisible(), false);
   assert.equal(new URL(after.url()).searchParams.has('room'), false);
+  // 7. A lobby that expires before any card is read: no ranking, an "expired" message.
+  const host2 = await page();
+  await host2.goto(base);
+  await host2.locator('#login').click();
+  await host2.getByText('テスト利用者', { exact: true }).waitFor();
+  await host2.locator('#demo').click();
+  await host2.locator('#play-tab').click();
+  await host2.locator('#player-name').fill('主催者');
+  await host2.locator('#create-room').click();
+  await host2.locator('#start-game').waitFor({ state: 'visible' });
+  const invite2 = await host2.locator('#invite').inputValue();
+  const guest2 = await page(tokens.user_other);
+  await guest2.goto(invite2);
+  await guest2.locator('#player-name').fill('まつ人');
+  await guest2.locator('#join-room').click();
+  await host2.locator('#players').getByText('まつ人', { exact: false }).waitFor();
+  const ns = await mf.getDurableObjectNamespace('ROOMS');
+  await ns
+    .get(ns.idFromString(new URL(invite2).searchParams.get('room')))
+    .fetch('https://room/__expiry');
+  for (const p of [host2, guest2]) {
+    await p.locator('#results').waitFor({ state: 'visible' });
+    assert.equal(
+      await p.locator('#results h2').innerText(),
+      '対戦が始まらないまま、有効期限が切れました',
+    );
+    assert.equal(await p.locator('#results .ranking').count(), 0);
+    assert.doesNotMatch(await p.locator('#results').innerText(), /最多|引き分け|勝ち/);
+    assert.match(await p.locator('#take-live').innerText(), /有効期限が切れました/);
+  }
   assert.deepEqual(errors, []);
   console.log(
-    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
+    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, server idle close (4001) resumes the seat, expired-before-start screen, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
   );
 } finally {
   await browser?.close();

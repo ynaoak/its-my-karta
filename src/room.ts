@@ -51,6 +51,7 @@ interface Final {
   phase: 'ended';
   reason: string;
   cancelled: boolean;
+  notStarted: boolean;
   rules: Rules;
   players: { id: string; name: string; score: number; host: boolean }[];
   taken: string[];
@@ -61,7 +62,8 @@ interface Final {
 /** Stored with the snapshot (never returned): SHA-256 resume tokens, so only players get it. */
 type StoredFinal = Final & { tokens: Record<string, string> };
 /** A socket with no frame from its client (message or auto-answered ping) for this long is dead. */
-export const IDLE_MS = 40_000;
+// Longer than Chrome's intensive throttling of hidden tabs (timers, so pings, once a minute).
+export const IDLE_MS = 90_000;
 /** While a game runs and someone is connected, the alarm also fires this often to find them. */
 export const SWEEP_MS = 15_000;
 /** Pause between a take/skip and the next card. */
@@ -132,6 +134,8 @@ export class KarutaRoom extends DurableObject<Env> {
       reason: r.reason,
       /** Ended by the host before any card was read (reason 'cancelled'): no ranking. */
       cancelled: r.reason === 'cancelled',
+      /** No card was ever read (ended in the lobby or memorize phase): no ranking. */
+      notStarted: r.round === 0,
       lastTake: r.lastTake ?? null,
       lastSkip: r.lastSkip ?? null,
       cardTimeoutAt: r.phase === 'play' && r.current && r.readAt ? r.readAt + CARD_TIMEOUT_MS : 0,
@@ -198,6 +202,8 @@ export class KarutaRoom extends DurableObject<Env> {
    */
   private sweep(now = Date.now()) {
     const r = this.room!;
+    // Not in the lobby: nothing is waiting on anyone there, and a closed tab already sends a close.
+    if (r.phase !== 'memorize' && r.phase !== 'play') return false;
     let changed = false;
     for (const ws of this.sockets()) {
       if (now - this.lastSeen(ws) <= IDLE_MS) continue;
@@ -208,7 +214,6 @@ export class KarutaRoom extends DurableObject<Env> {
       const p = r.players.find((x) => x.id === a?.playerId);
       if (p && p.connected && p.conn === a?.conn) {
         p.connected = false;
-        if (r.phase === 'lobby' && !p.host) p.joined = now;
         changed = true;
       }
     }
@@ -243,6 +248,7 @@ export class KarutaRoom extends DurableObject<Env> {
       phase: 'ended',
       reason,
       cancelled: reason === 'cancelled',
+      notStarted: r.round === 0,
       rules: r.rules,
       players: r.players.map(({ id, name, score, host }) => ({ id, name, score, host })),
       taken: r.taken,

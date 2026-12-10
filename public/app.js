@@ -904,6 +904,7 @@ function renderFinal(id, saved, final) {
     phase: 'ended',
     reason: final.reason,
     cancelled: !!final.cancelled,
+    notStarted: final.notStarted ?? !final.round,
     rules: final.rules,
     players,
     taken: final.taken,
@@ -1794,11 +1795,11 @@ function renderResults(b) {
   const h = document.createElement('h2');
   h.tabIndex = -1;
   // 1枚も読まないうちに終わった対戦は、順位を出さずに取りやめとして伝える
-  if (b.cancelled ?? !b.round) {
-    const message =
-      b.reason === 'expired'
-        ? '対戦が始まらないまま、有効期限が切れました'
-        : '主催者が対戦を取りやめました';
+  // cancelled: the host ended it. notStarted (or round 0): it expired before the first card.
+  if (b.cancelled || (b.notStarted ?? !b.round)) {
+    const message = b.cancelled
+      ? '主催者が対戦を取りやめました'
+      : '対戦が始まらないまま、有効期限が切れました';
     h.textContent = message;
     const note = document.createElement('p');
     note.textContent = '招待URLは使えなくなりました';

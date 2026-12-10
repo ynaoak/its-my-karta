@@ -1,4 +1,5 @@
 import app, { KarutaRoom as Base } from '../src/worker.ts';
+import { IDLE_MS } from '../src/room.ts';
 export default app;
 export class KarutaRoom extends Base {
   async fetch(req) {
@@ -34,11 +35,13 @@ export class KarutaRoom extends Base {
       return Response.json({ ok: true });
     }
     if (path === '/__idle') {
-      // Pretend a player's client went silent IDLE_MS (+1 s) ago, then let the alarm sweep.
-      const player = new URL(req.url).searchParams.get('player');
+      // Pretend these players sent no message for IDLE_MS (+1 s), then let the alarm sweep.
+      // Auto-answered pings are not faked: getWebSocketAutoResponseTimestamp stays real.
+      const players = new URL(req.url).searchParams.getAll('player');
       for (const ws of this.ctx.getWebSockets()) {
         const a = ws.deserializeAttachment();
-        if (a?.playerId === player) ws.serializeAttachment({ ...a, seen: Date.now() - 41_000 });
+        if (players.includes(a?.playerId))
+          ws.serializeAttachment({ ...a, seen: Date.now() - IDLE_MS - 1000 });
       }
       await this.ctx.storage.setAlarm(Date.now() + 80);
       return Response.json({ ok: true });

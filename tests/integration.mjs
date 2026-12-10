@@ -219,6 +219,7 @@ try {
   const firstFinal = await gone(r.id, guest);
   assert.equal(firstFinal.reason, 'all');
   assert.equal(firstFinal.cancelled, false);
+  assert.equal(firstFinal.notStarted, false);
   assert.equal(final.cancelled, false);
   assert.equal(
     firstFinal.players.reduce((n, p) => n + p.score, 0),
@@ -256,7 +257,10 @@ try {
   // Ended by the host before any card was read: reason 'cancelled' (no ranking).
   await he.wait((e) => e.phase === 'ended' && e.reason === 'cancelled' && e.cancelled === true);
   const cancelledFinal = await gone(end.id, he);
-  assert.deepEqual([cancelledFinal.reason, cancelledFinal.cancelled], ['cancelled', true]);
+  assert.deepEqual(
+    [cancelledFinal.reason, cancelledFinal.cancelled, cancelledFinal.notStarted],
+    ['cancelled', true, true],
+  );
   // Resume after a drop mid-game, and お手つき lockout for the current card.
   const rr = await room();
   const rh = await join(rr.id, 'user_host', '再接続'),
@@ -458,7 +462,13 @@ try {
   await ih.wait((e) => e.type === 'miss');
   await new Promise((r) => setTimeout(r, 100));
   assert.ok(!ih.events.some((e) => e.lastSkip), 'the silent guest still counts as connected');
-  await ns.get(ns.idFromString(idle.id)).fetch(`https://room/__idle?player=${iq.id}`);
+  // The host only sends heartbeat pings (answered by the auto-response, no message handler):
+  // its last message is backdated too, but the auto-response timestamp keeps it connected.
+  ih.ws.send('{"type":"ping"}');
+  await ih.wait((e) => e.type === 'pong');
+  await ns
+    .get(ns.idFromString(idle.id))
+    .fetch(`https://room/__idle?player=${ih.id}&player=${iq.id}`);
   const swept = await ih.wait((e) => e.type === 'state' && e.lastSkip?.round === ip.round);
   assert.equal(swept.lastSkip.reason, 'allLocked');
   assert.equal(swept.players.find((p) => p.id === iq.id).connected, false);
@@ -473,6 +483,30 @@ try {
   ih.ws.send(JSON.stringify({ type: 'end' }));
   await ih.wait((e) => e.phase === 'ended');
   await gone(idle.id, ih);
+  // No sweep in the lobby (hidden tabs ping only once a minute; nothing waits on anyone there).
+  // A lobby that expires before any card is read ends with notStarted (no ranking).
+  const quiet = await room();
+  const qh = await join(quiet.id, 'user_host', '主催'),
+    qg = await join(quiet.id, null, 'ねむる');
+  const quietSeen = qh.events.length;
+  await ns.get(ns.idFromString(quiet.id)).fetch(`https://room/__idle?player=${qg.id}`);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await json(`/api/rooms/${quiet.id}/status`, { user: null })).phase, 'lobby');
+  assert.ok(
+    !qh.events
+      .slice(quietSeen)
+      .some(
+        (e) => e.type === 'state' && e.players.find((p) => p.id === qg.id)?.connected === false,
+      ),
+  );
+  await ns.get(ns.idFromString(quiet.id)).fetch('https://room/__expiry');
+  const expired = await qh.wait((e) => e.phase === 'ended');
+  assert.deepEqual(
+    [expired.reason, expired.cancelled, expired.notStarted],
+    ['expired', false, true],
+  );
+  const quietFinal = await gone(quiet.id, qg);
+  assert.deepEqual([quietFinal.cancelled, quietFinal.notStarted], [false, true]);
   // A guest whose socket is down when the host starts keeps the seat and can resume.
   const seat = await room();
   assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'lobby' });
