@@ -1396,10 +1396,16 @@ setInterval(() => {
   const now = Date.now() + clockSkew,
     end = game.phase === 'memorize' ? game.deadline : game.gameEnd || game.expires;
   const seconds = Math.max(0, Math.ceil((end - now) / 1000));
+  // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す
+  const clock = game.phase === 'memorize' || (game.phase === 'play' && game.gameEnd);
   $('timer').textContent =
     game.phase === 'ended'
       ? '終了'
-      : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      : clock
+        ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+        : game.phase === 'play'
+          ? `残り ${game.board.length - game.taken.length}枚`
+          : `招待URLはあと${Math.ceil(seconds / 60)}分有効`;
   $('yomi-count').textContent = game.phase === 'memorize' ? String(seconds) : '';
 }, 250);
 $('voicevox').onchange = () => {
