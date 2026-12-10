@@ -2162,6 +2162,9 @@ body.stream-mode {
   font-size: clamp(18px, 1.7vw, 34px);
 }
 .stream-mode .player-name {
+  display: flex;
+}
+.stream-mode .pname {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2432,7 +2435,7 @@ body:not(.stream-mode) #game.ended .players {
 }
 @media (max-width: 750px) {
   .in-game .yomi-front {
-    max-height: 40vh;
+    max-height: 45vh;
     overflow: hidden;
   }
 }
@@ -2445,9 +2448,13 @@ body:not(.stream-mode) #game.ended .players {
     overscroll-behavior-x: contain;
   }
   body:not(.stream-mode) .player {
+    display: inline-flex;
+    align-items: center;
     flex: none;
     max-width: 70vw;
     white-space: nowrap;
+  }
+  body:not(.stream-mode) .pname {
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -2493,22 +2500,98 @@ body:not(.stream-mode) #game.ended .players {
 .player.me.locked {
   background: var(--yellow);
 }
+/* 名前の欄：名前だけを省略し、お手つき・切断の印は縮めない */
+.player-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.pname {
+  min-width: 0;
+}
+.lock-mark,
+.offline-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.85em;
+  font-weight: 700;
+}
 .lock-mark {
   color: var(--red);
 }
-.lock-mark .material-symbols-outlined {
-  display: none;
-  margin-right: 0.2em;
-  font-size: 1.15em;
-  line-height: 1;
-  vertical-align: -0.2em;
+.offline-mark {
+  color: var(--ink-soft);
 }
-.icons-ready .lock-mark .material-symbols-outlined {
+.lock-mark .material-symbols-outlined,
+.offline-mark .material-symbols-outlined {
+  display: none;
+  font-size: 1.3em;
+  line-height: 1;
+}
+.icons-ready .lock-mark .material-symbols-outlined,
+.icons-ready .offline-mark .material-symbols-outlined {
   display: inline-block;
+}
+.icons-ready .mark-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.player.disconnected,
+.stream-mode .player.disconnected {
+  background: var(--wash);
+  border-style: solid;
+}
+/* 30秒で札が飛ばされる前の、最後の5秒の合図 */
+.yomi-front {
+  position: relative;
+}
+.card-timeout {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 12px 8px;
+  color: var(--red);
+  font-size: clamp(12px, 0.9vw, 18px);
+  font-weight: 800;
+}
+.card-timeout-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: clamp(4px, 0.4vw, 8px);
+  background: var(--red);
+  transform-origin: left;
 }
 #game-message:not(:empty) ~ #lock-note {
   display: none;
 }
 .lock-note {
   word-break: auto-phrase;
+}
+/* 合図の文字が読み札の文と重ならないよう、下に余白を取っておく */
+.in-game .yomi-front {
+  padding-bottom: 30px;
+}
+.stream-mode .yomi-front {
+  padding-bottom: max(clamp(16px, 1.7vw, 34px), calc(clamp(12px, 0.9vw, 18px) + 16px));
+}
+.card-timeout {
+  line-height: 1.2;
+}
+#card-timeout-text {
+  position: relative;
+  padding: 0 4px;
+  background: var(--paper);
 }

@@ -125,15 +125,33 @@ try {
     await m.wait((e) => e.type === 'state');
     return m;
   }
+  // After the end only a results snapshot is left (names + scores), deleted by an alarm.
   async function gone(id) {
-    assert.deepEqual(await inspect(id), { entries: [], alarm: null });
-    assert.equal(
-      (await api(`/api/rooms/${id}/join`, { method: 'POST', user: null, data: { name: '後から' } }))
-        .status,
-      410,
-    );
+    const left = await inspect(id);
+    assert.deepEqual(left.entries, ['final']);
+    assert.ok(left.alarm > Date.now() + 9 * 60_000 && left.alarm <= Date.now() + 10 * 60_000);
+    const late = await api(`/api/rooms/${id}/join`, {
+      method: 'POST',
+      user: null,
+      data: { name: '後から' },
+    });
+    assert.equal(late.status, 410);
+    const { final } = await late.json();
+    assert.equal(final.phase, 'ended');
+    for (const p of final.players)
+      assert.deepEqual(Object.keys(p).sort(), ['host', 'id', 'name', 'score']);
     assert.ok((await json('/api/decks/' + d.id)).cards.length);
     ok();
+    return final;
+  }
+  async function purged(id) {
+    await ns.get(ns.idFromString(id)).fetch('https://room/__finalExpire');
+    for (let i = 0; i < 50 && (await inspect(id)).entries.length; i++)
+      await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await inspect(id), { entries: [], alarm: null });
+    const status = await api(`/api/rooms/${id}/status`, { user: null });
+    assert.equal(status.status, 410);
+    assert.equal((await status.json()).final, undefined);
   }
   const r = await room();
   const host = await join(r.id, 'user_host', '主催者'),
@@ -174,7 +192,17 @@ try {
     final.players.reduce((s, p) => s + p.score, 0),
     2,
   );
-  await gone(r.id);
+  const firstFinal = await gone(r.id);
+  assert.equal(firstFinal.reason, 'all');
+  assert.equal(
+    firstFinal.players.reduce((n, p) => n + p.score, 0),
+    2,
+  );
+  assert.equal(firstFinal.taken.length, 2);
+  const finalStatus = await api(`/api/rooms/${r.id}/status`, { user: null });
+  assert.equal(finalStatus.status, 410);
+  assert.deepEqual((await finalStatus.json()).final, firstFinal);
+  await purged(r.id);
   const t = await room('target');
   const h = await join(t.id, 'user_host', '先取');
   h.ws.send(JSON.stringify({ type: 'start' }));
@@ -305,6 +333,16 @@ try {
   rh3.ws.send(JSON.stringify({ type: 'end' }));
   await rg.wait((e) => e.phase === 'ended' && e.reason === 'host');
   await gone(rr.id);
+  // Resuming after the end (offline at the time): 410 with the results snapshot.
+  const late = await resume({ playerId: rh.id, resume: rh.resume });
+  assert.equal(late.status, 410);
+  const lateBody = await late.json();
+  assert.equal(lateBody.phase, 'ended');
+  assert.equal(lateBody.final.reason, 'host');
+  assert.deepEqual(
+    lateBody.final.players.find((p) => p.id === rh.id),
+    { id: rh.id, name: '再接続', score: 1, host: true },
+  );
   // Stalls: a disconnect that leaves only locked players, and the per-card timeout, both skip
   // the card (lastSkip) and the skipped card is not read again next.
   const four = [
@@ -354,6 +392,15 @@ try {
   assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'lobby' });
   const seatHost = await join(seat.id, 'user_host', '主催'),
     seatGuest = await join(seat.id, null, 'おくれて');
+  // A join that never opened a socket is a phantom seat: dropped at the start.
+  const phantom = await json(`/api/rooms/${seat.id}/join`, {
+    method: 'POST',
+    user: null,
+    data: { name: 'まぼろし' },
+  });
+  // Heartbeat pings are answered (auto-response, no wake-up needed).
+  seatHost.ws.send('{"type":"ping"}');
+  await seatHost.wait((e) => e.type === 'pong');
   seatGuest.ws.close();
   await seatHost.wait(
     (e) => e.type === 'state' && e.players.find((p) => p.id === seatGuest.id)?.connected === false,
@@ -361,6 +408,10 @@ try {
   seatHost.ws.send(JSON.stringify({ type: 'start' }));
   const started = await seatHost.wait((e) => e.phase === 'play');
   assert.equal(started.players.find((p) => p.id === seatGuest.id)?.connected, false);
+  assert.equal(
+    started.players.find((p) => p.id === phantom.playerId),
+    undefined,
+  );
   assert.deepEqual(await json(`/api/rooms/${seat.id}/status`, { user: null }), { phase: 'play' });
   const seatBack = await json(`/api/rooms/${seat.id}/resume`, {
     method: 'POST',

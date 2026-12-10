@@ -33,6 +33,13 @@ export class KarutaRoom extends Base {
       await this.ctx.storage.setAlarm(Date.now() + 80);
       return Response.json({ ok: true });
     }
+    if (path === '/__finalExpire') {
+      const f = await this.ctx.storage.get('final');
+      f.expiresAt = Date.now() + 80;
+      await this.ctx.storage.put('final', f);
+      await this.ctx.storage.setAlarm(f.expiresAt);
+      return Response.json({ ok: true });
+    }
     return super.fetch(req);
   }
 }

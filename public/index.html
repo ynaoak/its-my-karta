@@ -330,7 +330,7 @@
                   type="number"
                   min="0"
                   max="30"
-                  step="0.25"
+                  step="any"
                   value="1" /></label
               ><label
                 >勝利条件<select id="mode">
@@ -344,7 +344,7 @@
                   type="number"
                   min="0.17"
                   max="60"
-                  step="0.5"
+                  step="any"
                   value="5" /></label
               ><label
                 >目標の枚数<input id="target" type="number" min="1" max="46" value="3" /></label
@@ -480,6 +480,9 @@
                 <span id="prompt-label">招待URLを共有しよう</span>
                 <p id="prompt-text">みんなの準備ができたらスタート</p>
                 <small id="prompt-credit"></small>
+                <div id="card-timeout" class="card-timeout" hidden>
+                  <span class="card-timeout-bar"></span><span id="card-timeout-text"></span>
+                </div>
               </div>
               <div class="yomi-face yomi-back" aria-hidden="true">
                 <span class="yomi-mark">読</span>
@@ -558,7 +561,7 @@
         <details>
           <summary>お手つきするとどうなる？</summary>
           <p>
-            違う札をとると、次の読み札までその人は札をとれません。全員がお手つきになった札は飛ばして次へ進みます。
+            違う札をとると、次の読み札までその人は札をとれません。全員がお手つきになった札は飛ばして次へ進みます。30秒だれも札をとらないときも、その札を飛ばして次へ進みます。
           </p>
         </details>
         <details>
@@ -591,7 +594,7 @@
         <details>
           <summary>対戦が終わると、つくったかるたも消えますか？</summary>
           <p>
-            終了・期限切れで対戦データと招待URLは無効になりますが、クラウドに保存した編集用かるたは残ります。あとから読み込んで編集し、新しい対戦URLを作成できます。
+            終了・期限切れで招待URLは使えなくなり、対戦の結果（名前と枚数）も10分後に削除されます。クラウドに保存した編集用かるたは残るので、あとから読み込んで編集し、新しい対戦URLをつくれます。
           </p>
         </details>
       </section>

@@ -38,6 +38,18 @@ interface Room {
 }
 /** A read card that nobody takes within this time is put back so the round cannot stall. */
 export const CARD_TIMEOUT_MS = 30_000;
+/** After a game ends only a results snapshot (names and scores) is kept, then deleted. */
+export const FINAL_TTL_MS = 10 * 60_000;
+interface Final {
+  phase: 'ended';
+  reason: string;
+  rules: Rules;
+  players: { id: string; name: string; score: number; host: boolean }[];
+  taken: string[];
+  round: number;
+  endedAt: number;
+  expiresAt: number;
+}
 /** Pause between a take/skip and the next card. */
 const NEXT_CARD_MS = 1500;
 /** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
@@ -55,6 +67,13 @@ const locked = (r: Room, p: Player) =>
   r.phase === 'play' && !!r.current && p.lockedRound === r.round;
 export class KarutaRoom extends DurableObject<Env> {
   private room?: Room;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Heartbeats are answered without waking the object (it can stay hibernated).
+    ctx.setWebSocketAutoResponse(
+      new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'),
+    );
+  }
   private queue: Promise<unknown> = Promise.resolve();
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const result = this.queue.then(fn);
@@ -167,17 +186,36 @@ export class KarutaRoom extends DurableObject<Env> {
         ws.close(1000, '対戦終了');
       } catch {}
     }
+    // Everything is deleted now except a results snapshot (names, scores, taken card ids) for
+    // players who were offline at the end; an alarm deletes it after FINAL_TTL_MS.
+    const now = Date.now();
+    const final: Final = {
+      phase: 'ended',
+      reason,
+      rules: r.rules,
+      players: r.players.map(({ id, name, score, host }) => ({ id, name, score, host })),
+      taken: r.taken,
+      round: r.round,
+      endedAt: now,
+      expiresAt: now + FINAL_TTL_MS,
+    };
     await this.ctx.storage.deleteAll();
-    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.put('final', final);
+    await this.ctx.storage.setAlarm(final.expiresAt);
+  }
+  /** 410 for a finished (or never created) room, with the results snapshot while it lasts. */
+  private async gone() {
+    const final = await this.ctx.storage.get<Final>('final');
+    return json(
+      { error: 'この対戦は終了または期限切れです', ...(final ? { phase: 'ended', final } : {}) },
+      410,
+      'no-cache',
+    );
   }
   private async advance() {
     const r = await this.load();
     if (!r) return;
-    if (r.phase === 'ended') {
-      await this.ctx.storage.deleteAll();
-      await this.ctx.storage.deleteAlarm();
-      return;
-    }
+    if (r.phase === 'ended') return;
     const now = Date.now();
     if (now >= r.expires) {
       await this.finish('expired');
@@ -228,7 +266,7 @@ export class KarutaRoom extends DurableObject<Env> {
         }
         await this.advance();
         const r = await this.load();
-        assert(r && r.phase !== 'ended', 'この対戦は終了または期限切れです', 410);
+        if (!r || r.phase === 'ended') return await this.gone();
         if (path === '/status') return json({ phase: r.phase }, 200, 'no-cache');
         if (path === '/join') {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
@@ -341,7 +379,9 @@ export class KarutaRoom extends DurableObject<Env> {
           // Keep seats that dropped only moments ago: they can still resume (shown as 切断).
           const now = Date.now();
           r.players = r.players.filter(
-            (x) => x.connected || x.host || (x.resume && now - x.joined < SEAT_GRACE_MS),
+            // Only seats that had a socket at some point; joins that never connected are dropped.
+            (x) =>
+              x.connected || x.host || (!!x.conn && !!x.resume && now - x.joined < SEAT_GRACE_MS),
           );
           r.phase = 'memorize';
           r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
@@ -444,6 +484,13 @@ export class KarutaRoom extends DurableObject<Env> {
         await this.save();
         await this.schedule();
         this.broadcast();
+        return;
+      }
+      const final = await this.ctx.storage.get<Final>('final');
+      if (final && Date.now() >= final.expiresAt - 1000) {
+        this.room = undefined;
+        await this.ctx.storage.deleteAll();
+        await this.ctx.storage.deleteAlarm();
       }
     });
   }

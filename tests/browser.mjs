@@ -228,6 +228,27 @@ try {
   );
   assert.equal(await streamer.locator('#yomi-flip.is-back').count(), 1);
   assert.equal(await streamer.locator('#players .player').count(), 12);
+  // 切断した人は、名前の省略とは別の縮まない印で示す
+  await bots.evaluate(() => window.bots.pop().close());
+  await streamer.locator('#players .player.disconnected .offline-mark').waitFor();
+  const markFits = (p) =>
+    p.evaluate(() => {
+      const row = document.querySelector('#players .player.disconnected'),
+        cell = row.querySelector('.player-name').getBoundingClientRect(),
+        mark = row.querySelector('.offline-mark').getBoundingClientRect(),
+        other = document
+          .querySelector('#players .player:not(.disconnected) .player-name')
+          .getBoundingClientRect(),
+        box = row.getBoundingClientRect();
+      return [
+        mark.width > 0 && mark.right <= cell.right + 1 && mark.right <= box.right,
+        Math.abs(cell.width - other.width) <= 1 || !document.body.classList.contains('stream-mode'),
+        row.querySelector('.pname').textContent.includes('切断'),
+      ];
+    });
+  assert.deepEqual(await markFits(streamer), [true, true, false]);
+  await listener.locator('#players .player.disconnected .offline-mark').waitFor();
+  assert.deepEqual((await markFits(listener)).slice(0, 1), [true]);
   assert.equal(await inView('#players .player, #timer, .game-head h2'), true);
   // 配信中は招待URLを伏せ、「URLを表示」で見せる。コピーは本物のURL
   assert.equal(await streamer.locator('#invite').isHidden(), true);
@@ -351,6 +372,11 @@ try {
   checks++;
   // 200文字の読み札でも札からはみ出さない（配信画面・通常画面とも）
   const longp = await page();
+  const longSockets = [];
+  await longp.routeWebSocket(/\/ws\?/, (ws) => {
+    longSockets.push(ws);
+    ws.connectToServer();
+  });
   await longp.goto(base);
   await longp.locator('#login').click();
   await longp.getByText('テスト利用者', { exact: true }).waitFor();
@@ -414,18 +440,38 @@ try {
   await longp.getByRole('button', { name: wrongCard, exact: true }).click();
   await longp.locator('#take-toast').filter({ hasText: '全員お手つきのため次の札へ' }).waitFor();
   assert.equal(await longp.locator('#take-live').innerText(), '全員お手つきのため次の札へ');
-  // 接続が切れている間は札を押せない表示にし、次の状態で元に戻す
+  // 30秒で札が飛ばされる前の最後の5秒は、読み札に合図を出す（端末の時計を26秒進めて確かめる）
   await longp.locator('#yomi-flip:not(.is-back)').waitFor();
-  await longp.evaluate(() => window.setConnectionState('reconnecting'));
+  assert.equal(await longp.locator('#card-timeout').isHidden(), true);
+  await longp.evaluate(() => {
+    const real = Date.now;
+    window.__realNow = real;
+    Date.now = () => real() + 26_000;
+  });
+  await longp.locator('#card-timeout').waitFor();
+  assert.match(await longp.locator('#card-timeout-text').innerText(), /^あと[1-5]秒で次の札へ$/);
+  await longp.evaluate(() => (Date.now = window.__realNow));
+  await longp.locator('#card-timeout').waitFor({ state: 'hidden' });
+  // 通信が切れている間は札を押せない表示にし、つながり直したら戻す
+  await longp.context().setOffline(true);
+  for (const ws of longSockets) await ws.close({ code: 1006 }).catch(() => ws.close());
   await longp.locator('#conn-note').waitFor();
   assert.equal(
     await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count(),
     0,
   );
-  await longp.evaluate(() => window.setConnectionState('open'));
-  await longp.locator('#conn-note').waitFor({ state: 'hidden' });
+  await longp.context().setOffline(false);
+  await longp.locator('#conn-note').waitFor({ state: 'hidden', timeout: 15_000 });
+  await longp.locator('#yomi-flip:not(.is-back)').waitFor();
   assert.ok(
     (await longp.locator('#board button:not(:disabled)[aria-disabled="false"]').count()) > 0,
+  );
+  // だれも札をとらずに終わったら、名前を並べずに引き分けと書く
+  await longp.locator('#end-game').click();
+  await longp.locator('#results h2').waitFor();
+  assert.equal(
+    await longp.locator('#results h2').innerText(),
+    '引き分け（だれも札をとりませんでした）',
   );
   await longp.close();
   checks++;
@@ -433,6 +479,60 @@ try {
   await host.locator('#logout').click();
   await host.locator('#card-text').filter({}).waitFor();
   assert.equal(await host.locator('#card-text').inputValue(), 'ゲストの途中入力');
+  checks++;
+  // 勝利条件ごとに、既定値と整数の入力で対戦をつくれる。範囲外は理由と欄を示す
+  const modes = await page();
+  for (const [mode, typed] of [
+    ['all', {}],
+    ['time', {}],
+    ['target', {}],
+    ['all', { memorize: '1' }],
+    ['time', { memorize: '3', duration: '10' }],
+    ['target', { target: '4' }],
+  ]) {
+    await modes.goto(base);
+    await modes.locator('#login').click();
+    await modes.getByText('テスト利用者', { exact: true }).waitFor();
+    if (!(await modes.locator('#card-count').innerText()).startsWith('5'))
+      await modes.locator('#demo').click();
+    await modes.locator('#play-tab').click();
+    await modes.locator('#mode').selectOption(mode);
+    for (const [id, value] of Object.entries(typed)) await modes.locator('#' + id).fill(value);
+    if (mode === 'time' && !typed.duration) {
+      await modes.locator('#duration').fill('0.1');
+      await modes.locator('#player-name').fill('もーど');
+      await modes.locator('#create-room').click();
+      await modes
+        .locator('#notice-text')
+        .filter({ hasText: '対戦時間は0.17（10秒）〜60分で入力してください' })
+        .waitFor();
+      assert.equal(await modes.evaluate(() => document.activeElement?.id), 'duration');
+      await modes.locator('#duration').fill('5');
+    }
+    if (mode === 'target' && typed.target) {
+      // 札が5枚なら、目標の枚数10は札の枚数を理由に止める
+      await modes.locator('#target').fill('10');
+      await modes.locator('#player-name').fill('もーど');
+      await modes.locator('#create-room').click();
+      await modes
+        .locator('#notice-text')
+        .filter({ hasText: '目標の枚数は1〜5枚の整数で入力してください' })
+        .waitFor();
+      assert.equal(await modes.evaluate(() => document.activeElement?.id), 'target');
+      await modes.locator('#target').fill(typed.target);
+    }
+    await modes.locator('#player-name').fill('もーど');
+    await modes.locator('#create-room').click();
+    await modes
+      .locator('#start-game')
+      .waitFor({ state: 'visible', timeout: 8000 })
+      .catch(async (e) => {
+        throw new Error(
+          `${mode} ${JSON.stringify(typed)}: ${await modes.locator('#notice-text').innerText()} ${e.message}`,
+        );
+      });
+  }
+  await modes.close();
   checks++;
   const paper = await page();
   await paper.addInitScript(() => {
