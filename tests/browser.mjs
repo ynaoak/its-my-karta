@@ -786,21 +786,57 @@ try {
         inside = (r) => r.top >= -1 && r.bottom <= innerHeight + 1,
         scrolls =
           getComputedStyle(list).overflowY === 'auto' && list.scrollHeight > list.clientHeight;
-      const all = rows.every((e) => inside(e.getBoundingClientRect()));
+      const all = rows.every((e) => {
+        const r = e.getBoundingClientRect();
+        return inside(r) && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+      });
       list.scrollTop = list.scrollHeight;
       const last = rows.at(-1).getBoundingClientRect(),
         reach = inside(last) && last.bottom <= box.bottom + 1;
       list.scrollTop = 0;
       return { fits: inside(box), all, reach: all || (scrolls && reach), n: rows.length };
     });
-  await addBots(7);
-  assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 8 });
-  // 9人以上は2列にして、12人全員（自分の行も）を720pでも600pでも画面内に出す
+  // 順位表は枠に収まるまで「ふつう→詰める→2列」と段階を上げる。どの人数でも全員の行が枠と画面の中にあり、
+  // 退出ボタンは24px四方以上
+  const kicksBig = () =>
+    big.evaluate(() =>
+      [...document.querySelectorAll('#players .kick')].every((k) => {
+        const r = k.getBoundingClientRect();
+        return r.width >= 23.5 && r.height >= 23.5;
+      }),
+    );
+  const bothSizes = async (n) => {
+    for (const [width, height] of [
+      [900, 600],
+      [1280, 720],
+    ]) {
+      await big.setViewportSize({ width, height });
+      await big.waitForTimeout(200);
+      assert.deepEqual(
+        { ...(await rowsReachable()), kicks: await kicksBig() },
+        { fits: true, all: true, reach: true, n, kicks: true },
+        `${n} players at ${width}x${height}`,
+      );
+    }
+  };
   await addBots(4);
-  assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 12 });
+  await bothSizes(5);
+  await addBots(3);
+  await bothSizes(8);
+  await addBots(4);
+  await bothSizes(12);
   await big.setViewportSize({ width: 900, height: 600 });
   await big.waitForTimeout(200);
-  assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 12 });
+  // 900pxの2列でも、長い名前に44px以上の幅を残す
+  assert.ok(
+    await big.evaluate(
+      () =>
+        document.getElementById('players').classList.contains('two-col') &&
+        [...document.querySelectorAll('#players .pname')]
+          .filter((e) => e.textContent.startsWith('ながい'))
+          .every((e) => e.clientWidth >= 44),
+    ),
+  );
   const nameFont = await big.evaluate(() =>
     parseFloat(getComputedStyle(document.querySelector('#players .pname')).fontSize),
   );
@@ -863,6 +899,41 @@ try {
   await big.waitForTimeout(300);
   assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 11 });
   assert.ok((await bigLayout()).font >= 20);
+  // アイコンのフォントがなくても、お手つき・切断の印は短い文字で、得点に重ならない
+  // 退出させた人には状態が届かなくなるので、最新の人数（11人）を受け取っている人だけを使う
+  const alive = bigBots.filter((b) => b.states.at(-1)?.players.length === 11);
+  let missed;
+  for (let i = 0; i < 200 && !(missed = alive[1].states.at(-1)).prompt; i++)
+    await big.waitForTimeout(50);
+  alive[1].ws.send(
+    JSON.stringify({
+      type: 'tap',
+      round: missed.round,
+      card: missed.board.find(
+        (c) => !missed.prompt.text.startsWith(c.kana) && !missed.taken?.includes(c.id),
+      ).id,
+    }),
+  );
+  alive.at(-1).ws.close();
+  await big.locator('#players .lock-mark').waitFor();
+  await big.locator('#players .offline-mark').waitFor();
+  assert.deepEqual(
+    await big.evaluate(() =>
+      [...document.querySelectorAll('#players :is(.lock-mark, .offline-mark)')].map((m) => {
+        const r = m.getBoundingClientRect(),
+          row = m.closest('.player'),
+          score = row.querySelector('.score').getBoundingClientRect();
+        return [
+          r.width > 0 && r.width <= 30 && r.right <= score.left + 0.5,
+          row.querySelector('.pname').clientWidth >= 20,
+        ];
+      }),
+    ),
+    [
+      [true, true],
+      [true, true],
+    ],
+  );
   // 通常画面でも札が多いときは列を増やし、札の欄がおよそ1画面に収まる
   await big.setViewportSize({ width: 1280, height: 720 });
   await big.locator('#stream-toggle').click();
@@ -892,7 +963,7 @@ try {
       String(w),
     );
   }
-  for (const b of bigBots) b.ws.close();
+  for (const b of bigBots) if (b.ws.readyState === 1) b.ws.close();
   // 70字の読み札でも、札46枚・12人の720pで文字を小さくしすぎない（入るいちばん大きい大きさ）
   const longRoom = await (
     await api('/api/rooms', {

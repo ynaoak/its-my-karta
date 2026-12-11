@@ -9,6 +9,14 @@ export class KarutaRoom extends Base {
         entries: [...(await this.ctx.storage.list())].map(([key]) => key),
         alarm: await this.ctx.storage.getAlarm(),
       });
+    if (path === '/__bans') {
+      // How many addresses are banned / restricted (the hashes themselves are opaque).
+      const r = this.room ?? (await this.ctx.storage.get('room'));
+      return Response.json({
+        banned: r.bannedClients?.length ?? 0,
+        restricted: r.restrictedClients?.length ?? 0,
+      });
+    }
     if (path === '/__expiry') {
       const r = await this.ctx.storage.get('room');
       r.expires = Date.now() + 80;

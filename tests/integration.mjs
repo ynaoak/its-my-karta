@@ -947,78 +947,182 @@ try {
   kh.ws.send(JSON.stringify({ type: 'end' }));
   await kh.wait((e) => e.phase === 'ended');
   ok();
-  // A kick bans for the room's lifetime: always the signed-in account, and the address only when
-  // the seat really connected and nobody still seated (host included) shares it. IPv6 bans and
+  // A kick bans for the room's lifetime: always the signed-in account, and the address unless it
+  // is the host's. An address shared with a seat that joined earlier and is connected now is only
+  // restricted (no new seats; seated players stay and can resume); a second kick there bans it.
+  // The kicked person's own later seats and never-connected seats shield nothing. IPv6 bans and
   // join limits use the /64 prefix.
-  const ban = await room();
-  const age = () => ns.get(ns.idFromString(ban.id)).fetch('https://room/__age?ms=16000');
-  const joinFrom = async (ip, name, user = null) => {
-    await age();
-    const r = await api(`/api/rooms/${ban.id}/join`, {
-      method: 'POST',
-      user,
-      data: { name },
-      headers: { 'CF-Connecting-IP': ip },
-    });
-    return { status: r.status, body: await r.json() };
-  };
-  const connectAs = async (t) => {
-    const r = await api(`/api/rooms/${ban.id}/ws?ticket=${t.ticket}`, {
-      user: null,
-      headers: { Upgrade: 'websocket' },
-    });
-    const m = monitor(r.webSocket);
-    m.id = t.playerId;
-    await m.wait((e) => e.type === 'state');
-    return m;
-  };
-  const seated = async (ip, name, user = null) => {
-    const j = await joinFrom(ip, name, user);
-    assert.equal(j.status, 200, `${ip} ${name}`);
-    return connectAs(j.body);
-  };
-  const banHost = await seated('203.0.113.200', '主催', 'user_host');
-  const kick = async (m) => {
-    banHost.ws.send(JSON.stringify({ type: 'kick', playerId: m.id }));
-    if (m.ws) await m.wait((e) => e.type === 'kicked');
-    else await banHost.wait((e) => e.type === 'state' && !e.players.some((p) => p.id === m.id));
-  };
   const NETWORK = 'この通信環境からはこの対戦に参加できません。主催者に確認してください';
   const KICKED = '主催者によって退出になりました';
-  const expectJoin = async (ip, user, status, error) => {
-    const again = await joinFrom(ip, 'もういちど', user);
-    assert.equal(again.status, status, `${ip} ${user}: ${JSON.stringify(again.body)}`);
-    if (error) assert.equal(again.body.error, error);
+  const banRoom = async (hostIp = '203.0.113.200') => {
+    const r = await room();
+    // Keep these extra rooms out of the per-user creation limit that later tests rely on.
+    await db
+      .prepare(
+        'UPDATE set_request_hits SET at = 0 WHERE rowid = (SELECT MAX(rowid) FROM set_request_hits)',
+      )
+      .run();
+    const stub = () => ns.get(ns.idFromString(r.id));
+    const joinFrom = async (ip, name, user = null) => {
+      await stub().fetch('https://room/__age?ms=16000');
+      const res = await api(`/api/rooms/${r.id}/join`, {
+        method: 'POST',
+        user,
+        data: { name },
+        headers: { 'CF-Connecting-IP': ip },
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const connectAs = async (t) => {
+      const res = await api(`/api/rooms/${r.id}/ws?ticket=${t.ticket}`, {
+        user: null,
+        headers: { Upgrade: 'websocket' },
+      });
+      const m = monitor(res.webSocket);
+      m.id = t.playerId;
+      m.resume = t.resume;
+      await m.wait((e) => e.type === 'state');
+      return m;
+    };
+    const seated = async (ip, name, user = null) => {
+      const j = await joinFrom(ip, name, user);
+      assert.equal(j.status, 200, `${ip} ${name}: ${JSON.stringify(j.body)}`);
+      return connectAs(j.body);
+    };
+    const host = await seated(hostIp, '主催', 'user_host');
+    const kick = async (m) => {
+      const mark = host.events.length;
+      host.ws.send(JSON.stringify({ type: 'kick', playerId: m.id }));
+      if (m.ws) await m.wait((e) => e.type === 'kicked');
+      await host.wait(
+        (e) =>
+          host.events.indexOf(e) >= mark &&
+          e.type === 'state' &&
+          !e.players.some((p) => p.id === m.id),
+      );
+    };
+    const expectJoin = async (ip, user, status, error) => {
+      const again = await joinFrom(ip, 'もういちど', user);
+      assert.equal(again.status, status, `${ip} ${user}: ${JSON.stringify(again.body)}`);
+      if (error) assert.equal(again.body.error, error);
+    };
+    const bans = async () => (await stub().fetch('https://room/__bans')).json();
+    const end = async () => {
+      host.ws.send(JSON.stringify({ type: 'end' }));
+      await host.wait((e) => e.phase === 'ended');
+    };
+    return { id: r.id, host, joinFrom, connectAs, seated, kick, expectJoin, bans, end };
   };
+  const b1 = await banRoom();
   // Own address, connected: the address is banned; others there get the network message.
-  await kick(await seated('203.0.113.201', 'あらし'));
-  await expectJoin('203.0.113.201', null, 403, NETWORK);
+  await b1.kick(await b1.seated('203.0.113.201', 'あらし'));
+  await b1.expectJoin('203.0.113.201', null, 403, NETWORK);
   // Signed in: the account is banned anywhere ("removed"), and its own address too.
-  await kick(await seated('203.0.113.202', 'ログイン', 'user_other'));
-  await expectJoin('203.0.113.203', 'user_other', 403, KICKED);
-  await expectJoin('203.0.113.202', null, 403, NETWORK);
-  // Same address as the host: the address is not banned (school/family Wi-Fi).
-  await kick(await seated('203.0.113.200', 'おなじWi-Fi'));
-  await expectJoin('203.0.113.200', null, 200);
-  // Same address as another seated player: not banned either.
-  const neighbour = await seated('203.0.113.206', 'となり');
-  await kick(await seated('203.0.113.206', 'おなじ教室'));
-  await expectJoin('203.0.113.206', null, 200);
-  assert.ok(neighbour);
-  // A seat that never opened a socket: only the seat goes, not the address.
-  const ghost = await joinFrom('203.0.113.205', 'まぼろし');
-  await kick({ id: ghost.body.playerId });
-  await expectJoin('203.0.113.205', null, 200);
+  await b1.kick(await b1.seated('203.0.113.202', 'ログイン', 'user_other'));
+  await b1.expectJoin('203.0.113.203', 'user_other', 403, KICKED);
+  await b1.expectJoin('203.0.113.202', null, 403, NETWORK);
+  // A seat that never opened a socket: its address is banned as well.
+  const ghost = await b1.joinFrom('203.0.113.205', 'まぼろし');
+  await b1.kick({ id: ghost.body.playerId });
+  await b1.expectJoin('203.0.113.205', null, 403, NETWORK);
   // IPv6: the whole /64 is banned; another /64 is not.
-  await kick(await seated('2001:db8:1:2:aaaa::1', 'ろくばん'));
-  await expectJoin('2001:db8:1:2:bbbb::2', null, 403, NETWORK);
-  await expectJoin('2001:0db8:0001:0002:0:0:0:3', null, 403, NETWORK);
-  await expectJoin('2001:db8:1:3::1', null, 200);
-  await expectJoin('203.0.113.204', null, 200);
+  await b1.kick(await b1.seated('2001:db8:1:2:aaaa::1', 'ろくばん'));
+  await b1.expectJoin('2001:db8:1:2:bbbb::2', null, 403, NETWORK);
+  await b1.expectJoin('2001:0db8:0001:0002:0:0:0:3', null, 403, NETWORK);
+  await b1.expectJoin('2001:db8:1:3::1', null, 200);
+  await b1.expectJoin('203.0.113.204', null, 200);
   // The host on any address is never banned (409: already connected, not 403).
-  assert.equal((await joinFrom('203.0.113.201', '主催', 'user_host')).status, 409);
-  banHost.ws.send(JSON.stringify({ type: 'end' }));
-  await banHost.wait((e) => e.phase === 'ended');
+  assert.equal((await b1.joinFrom('203.0.113.201', '主催', 'user_host')).status, 409);
+  // Same address as the host: never banned or restricted; the host is told why.
+  const bansBefore = await b1.bans();
+  let mark = b1.host.events.length;
+  await b1.kick(await b1.seated('203.0.113.200', 'おなじWi-Fi'));
+  const guestNotice = await b1.host.wait(
+    (e) => b1.host.events.indexOf(e) >= mark && e.type === 'notice',
+  );
+  assert.match(guestNotice.message, /^主催者と同じ通信環境/);
+  await b1.expectJoin('203.0.113.200', null, 200);
+  // Signed in on the host's network: only the account is banned.
+  mark = b1.host.events.length;
+  await b1.kick(await b1.seated('203.0.113.200', 'ログイン2', 'user_limit'));
+  const accountNotice = await b1.host.wait(
+    (e) => b1.host.events.indexOf(e) >= mark && e.type === 'notice',
+  );
+  assert.match(accountNotice.message, /アカウントだけを止めました/);
+  await b1.expectJoin('203.0.113.207', 'user_limit', 403, KICKED);
+  await b1.expectJoin('203.0.113.200', null, 200);
+  assert.deepEqual(await b1.bans(), bansBefore);
+  // A kick from another network sends the host no notice.
+  mark = b1.host.events.length;
+  await b1.kick(await b1.seated('203.0.113.208', 'よそ'));
+  assert.ok(!b1.host.events.slice(mark).some((e) => e.type === 'notice'));
+  await b1.end();
+  ok();
+  // Shared with a player seated earlier (classroom): new joins from there are refused, the
+  // seated player keeps playing and can resume; a second kick there bans the address.
+  const cls = await banRoom();
+  const student = await cls.seated('203.0.113.220', 'せいと');
+  await cls.kick(await cls.seated('203.0.113.220', 'あらし'));
+  await cls.expectJoin('203.0.113.220', null, 403, NETWORK);
+  assert.deepEqual(await cls.bans(), { banned: 0, restricted: 1 });
+  const stillSeated = cls.host.events.findLast((e) => e.type === 'state');
+  assert.equal(stillSeated.players.find((p) => p.id === student.id).connected, true);
+  student.ws.close(1000);
+  const studentBack = await api(`/api/rooms/${cls.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: student.id, resume: student.resume },
+    headers: { 'CF-Connecting-IP': '203.0.113.220' },
+  });
+  assert.equal(studentBack.status, 200);
+  assert.ok(await cls.connectAs(await studentBack.json()));
+  // The host signs in from that address: still the host (409, not 403).
+  assert.equal((await cls.joinFrom('203.0.113.220', '主催', 'user_host')).status, 409);
+  // Two more seats on another shared address before any kick: the second shared kick bans it.
+  await cls.seated('203.0.113.222', 'せいと2');
+  const x = await cls.seated('203.0.113.222', 'ひとりめ');
+  const y = await cls.seated('203.0.113.222', 'ふたりめ');
+  await cls.kick(x);
+  assert.deepEqual(await cls.bans(), { banned: 0, restricted: 2 });
+  await cls.kick(y);
+  assert.deepEqual(await cls.bans(), { banned: 1, restricted: 2 });
+  await cls.expectJoin('203.0.113.222', null, 403, NETWORK);
+  await cls.end();
+  ok();
+  // Seats that cannot shield an address (one room, one address per case).
+  const tr = await banRoom();
+  // A troll holding two seats from one address: kicking either first leaves no way back.
+  for (const [ip, first] of [
+    ['198.51.100.50', 0],
+    ['198.51.100.54', 1],
+  ]) {
+    const seats = [await tr.seated(ip, 'あらしA'), await tr.seated(ip, 'あらしB')];
+    await tr.kick(seats[first]);
+    await tr.expectJoin(ip, null, 403, NETWORK);
+    await tr.kick(seats[1 - first]);
+    await tr.expectJoin(ip, null, 403, NETWORK);
+  }
+  // Kicking A first bans outright; kicking B first restricts (A shields), then A bans.
+  assert.deepEqual(await tr.bans(), { banned: 2, restricted: 1 });
+  // A connected seat plus a bare join (never connected) from the same address: no shield.
+  const connected = await tr.seated('198.51.100.51', 'つないだ');
+  assert.equal((await tr.joinFrom('198.51.100.51', 'つながない')).status, 200);
+  await tr.kick(connected);
+  await tr.expectJoin('198.51.100.51', null, 403, NETWORK);
+  // A bystander who joined after the kicked person, then leaves: still no way back.
+  const troll = await tr.seated('198.51.100.52', 'あらし');
+  const friend = await tr.seated('198.51.100.52', 'ともだち');
+  await tr.kick(troll);
+  friend.ws.close(1000);
+  await tr.expectJoin('198.51.100.52', null, 403, NETWORK);
+  // A bystander seated before the kicked person, then leaves: the address stays restricted.
+  const early = await tr.seated('198.51.100.53', 'さきに');
+  await tr.kick(await tr.seated('198.51.100.53', 'あらし2'));
+  early.ws.close(1000);
+  await tr.expectJoin('198.51.100.53', null, 403, NETWORK);
+  assert.deepEqual(await tr.bans(), { banned: 4, restricted: 2 });
+  await tr.end();
+  ok();
   // The per-IP join limit also counts an IPv6 /64 as one client.
   const v6Room = await room();
   const v6Join = (ip) =>

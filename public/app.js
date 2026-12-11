@@ -965,6 +965,9 @@ function connectRoom(id, b) {
         dropRoomParam();
       }
       renderGame(b);
+    } else if (b.type === 'notice') {
+      // 主催者あて：退出させた人を通信環境では止められなかったときの知らせ
+      notice(b.message, true);
     } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
       $('game-message').textContent = '';
@@ -1505,7 +1508,7 @@ function applyStream() {
   $('stream-toggle').setAttribute('aria-pressed', String(on));
   setText('stream-toggle', on ? '通常画面に戻る' : '配信画面にする');
   if (on) icons();
-  if (was !== on) requestAnimationFrame(fitBoard);
+  if (was !== on) requestAnimationFrame(() => (fitBoard(), fitPlayers()));
   return on;
 }
 function setStream(on, fullscreen = true) {
@@ -1582,6 +1585,12 @@ function fitPrompt() {
   text.style.fontSize = lo + 'px';
 }
 new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
+// スマホでは読み札が上に貼りつくので、キーボードで移った札がその下に隠れないよう高さぶん空ける
+new ResizeObserver(() => {
+  const yomi = $('yomi-flip').closest('.yomi');
+  document.documentElement.style.scrollPaddingTop =
+    getComputedStyle(yomi).position === 'sticky' ? yomi.offsetHeight + 8 + 'px' : '';
+}).observe($('yomi-flip').closest('.yomi'));
 function flipYomi(back, instant) {
   const flip = $('yomi-flip');
   if (instant || still()) {
@@ -1598,12 +1607,6 @@ function renderPlayers(b) {
     sig = JSON.stringify([playerId, b.phase === 'ended', sorted]);
   if (sig === playersSig) return;
   playersSig = sig;
-  // 札が多い配信画面は順位表の高さが限られるので、6人から行を詰める
-  $('players').dataset.count =
-    b.players.length > 8 || (b.board?.length > 30 && b.players.length >= 6) ? 'many' : '';
-  // 札が多い配信画面で9人以上なら2列に並べる（上から順位順に左の列、右の列）
-  const two = b.board?.length > 30 && b.players.length > 8;
-  $('players').classList.toggle('two-col', two);
   $('players').style.setProperty('--rows', Math.ceil(b.players.length / 2));
   // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
   $('players').classList.toggle('hosting', host && b.phase !== 'ended');
@@ -1646,7 +1649,7 @@ function renderPlayers(b) {
       kick.onclick = () => {
         if (
           confirm(
-            `${p.name}さんを退出させますか？同じ通信環境・アカウントからはこの対戦に再参加できなくなります`,
+            `${p.name}さんを退出させますか？この対戦には再参加できなくなります（主催者と同じ通信環境のゲストを除く）`,
           )
         )
           send({ type: 'kick', playerId: p.id });
@@ -1655,6 +1658,7 @@ function renderPlayers(b) {
     }
     $('players').append(el);
   }
+  fitPlayers();
   // 同じ人の退出ボタンへ戻す。その人が抜けたときは同じ位置の行、なければ参加者の欄へ
   if (!was) return;
   const now = [...$('players').children],
@@ -1668,6 +1672,23 @@ function renderPlayers(b) {
         .find(Boolean);
   (next || $('players')).focus({ preventScroll: !next });
 }
+// 札が多い配信画面では、順位表が枠からはみ出す間だけ「ふつう→詰める→2列」と段階を上げる。
+// 毎回ふつうから測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
+function fitPlayers() {
+  const list = $('players'),
+    n = list.children.length,
+    measure =
+      document.body.classList.contains('stream-mode') &&
+      $('game').classList.contains('big-deck') &&
+      !$('game').hidden;
+  const steps = measure ? ['', 'many', 'two'] : [n > 8 ? 'many' : ''];
+  for (const step of steps) {
+    list.dataset.count = step && 'many';
+    list.classList.toggle('two-col', step === 'two');
+    if (!measure || list.scrollHeight <= list.clientHeight + 1) break;
+  }
+}
+addEventListener('resize', fitPlayers);
 // お手つきの印は名前の前に置く（行の幅や色の帯は変えない）
 function syncLocks(b) {
   for (const el of $('players').children) {

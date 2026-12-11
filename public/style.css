@@ -2035,11 +2035,22 @@ body.stream-mode {
   white-space: nowrap;
 }
 .stream-mode #game.big-deck .players.two-col.hosting .player {
-  grid-template-columns: auto minmax(0, 1fr) auto 1.3em;
+  grid-template-columns: auto minmax(0, 1fr) auto 24px;
 }
-.stream-mode #game.big-deck .players.two-col .kick {
-  width: 1.3em;
-  height: 1.3em;
+/* 1100px未満の2列は席の番号を外して名前の幅をとる（色の帯で見分けられる） */
+@media (max-width: 1099px) {
+  .stream-mode #game.big-deck .players.two-col .chip {
+    display: none;
+  }
+  .stream-mode #game.big-deck .players.two-col .player {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .stream-mode #game.big-deck .players.two-col.hosting .player {
+    grid-template-columns: minmax(0, 1fr) auto 24px;
+  }
+  .stream-mode #game.big-deck .players.two-col .kick {
+    grid-column: 3;
+  }
 }
 .stream-mode #game {
   position: fixed;
@@ -2616,6 +2627,21 @@ body:not(.stream-mode) #game.ended .players {
 .icons-ready .offline-mark .material-symbols-outlined {
   display: inline-block;
 }
+/* 配信画面でアイコンのフォントが読めないときは、短い文字にする（全文は読み上げ用に残す） */
+.stream-mode:not(.icons-ready) :is(.lock-mark, .offline-mark) .mark-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.stream-mode:not(.icons-ready) .lock-mark::before {
+  content: 'お手' / '';
+}
+.stream-mode:not(.icons-ready) .offline-mark::before {
+  content: '切' / '';
+}
 /* 主催者だけに見える退出ボタン（参加者の行の右端） */
 .player .kick {
   display: inline-flex;
@@ -2646,16 +2672,17 @@ body:not(.stream-mode) #game.ended .players {
   align-items: center;
 }
 /* 配信画面：退出ボタンは同じ行の右端の決まった枠（アイコンだけ、名前は aria-label で読む） */
+/* 押す枠は24px以上。行の高さは増やさないよう、上下は行の余白にはみ出させる */
 .stream-mode .players.hosting .player {
-  grid-template-columns: auto minmax(0, 1fr) auto 1.6em;
+  grid-template-columns: auto minmax(0, 1fr) auto max(24px, 1.6em);
 }
 .stream-mode .player .kick {
   grid-column: 4;
-  width: 1.6em;
+  width: max(24px, 1.6em);
   min-width: 0;
-  height: 1.6em;
+  height: max(24px, 1.6em);
   min-height: 0;
-  margin: 0;
+  margin: -3px 0;
   padding: 0;
   overflow: hidden;
 }

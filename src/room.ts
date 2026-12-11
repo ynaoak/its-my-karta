@@ -50,8 +50,15 @@ interface Room {
   kicked?: string[];
   /** Account HMACs of removed players: /join from them answers 403 (room lifetime). */
   bannedUsers?: string[];
-  /** Address HMACs of removed players (never one the host or a seated player shares). */
+  /** Address HMACs of removed players (never the host's): /join from them answers 403. */
   bannedClients?: string[];
+  /**
+   * Addresses a removed player shared with someone seated before them (a classroom or family
+   * Wi-Fi): no new seats from them, but seated players keep playing and can resume.
+   */
+  restrictedClients?: string[];
+  /** Removals per shared address; the second one bans the address. */
+  sharedKicks?: Record<string, number>;
 }
 /** A read card that nobody takes within this time is put back so the round cannot stall. */
 export const CARD_TIMEOUT_MS = 30_000;
@@ -90,6 +97,11 @@ const KICKED_MESSAGE = '主催者によって退出になりました';
 /** For someone else on a removed player's network: not "you were removed". */
 const NETWORK_BANNED_MESSAGE =
   'この通信環境からはこの対戦に参加できません。主催者に確認してください';
+/** To the host, when the removed player was on the host's own network. */
+const HOST_NETWORK_GUEST_MESSAGE =
+  '主催者と同じ通信環境の人なので、通信環境では止められません。同じ人がまた入ってくることがあります';
+const HOST_NETWORK_ACCOUNT_MESSAGE =
+  '主催者と同じ通信環境の人なので、ログイン中のアカウントだけを止めました';
 /**
  * Display name: NFKC, no control/format characters (bidi overrides, zero-width, newlines),
  * at most two combining marks in a row (no "zalgo"), single spaces; 1–20 characters.
@@ -489,7 +501,7 @@ export class KarutaRoom extends DurableObject<Env> {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
           const b = await body(req);
           // A removed player cannot come back through the invite URL (same account, or the same
-          // address when that was safe to ban). The host (owner) is never banned.
+          // address unless it is the host's). The host (owner) is never banned.
           if (b.user !== r.owner) {
             assert(
               !(typeof b.userKey === 'string' && r.bannedUsers?.includes(b.userKey)),
@@ -498,6 +510,15 @@ export class KarutaRoom extends DurableObject<Env> {
             );
             assert(
               !(typeof b.client === 'string' && r.bannedClients?.includes(b.client)),
+              NETWORK_BANNED_MESSAGE,
+              403,
+            );
+            assert(
+              !(
+                typeof b.client === 'string' &&
+                r.restrictedClients?.includes(b.client) &&
+                !r.players.some((x) => x.host && x.clients?.includes(b.client as string))
+              ),
               NETWORK_BANNED_MESSAGE,
               403,
             );
@@ -641,17 +662,40 @@ export class KarutaRoom extends DurableObject<Env> {
           assert(p.host, '主催者のみ退出させられます', 403);
           const target = r.players.find((x) => x.id === b.playerId);
           assert(target && !target.host, 'この参加者は退出させられません', 400);
+          // Only seats that are connected now and joined before the target shield its address:
+          // never the target's own later seats or bare joins that never opened a socket.
+          const earlier = r.players.slice(0, r.players.indexOf(target));
           r.players = r.players.filter((x) => x !== target);
           r.kicked = [...(r.kicked ?? []), target.id];
-          // Ban for this room only: always the account (if signed in). The address only when the
-          // seat really connected and nobody still seated (the host included) shares it, so a
-          // classroom or family Wi-Fi is not locked out with the removed person.
+          // Ban for this room only: always the account (if signed in).
           if (target.user) r.bannedUsers = [...new Set([...(r.bannedUsers ?? []), target.user])];
-          if (target.conn) {
-            const shared = new Set(r.players.flatMap((x) => x.clients ?? []));
-            const own = (target.clients ?? []).filter((c) => !shared.has(c));
-            r.bannedClients = [...new Set([...(r.bannedClients ?? []), ...own])];
+          const hostClients = new Set(r.players.find((x) => x.host)?.clients ?? []);
+          const shield = new Set(
+            earlier.filter((x) => !x.host && x.connected).flatMap((x) => x.clients ?? []),
+          );
+          let hostNetwork = false;
+          const banned = new Set(r.bannedClients ?? []);
+          const restricted = new Set(r.restrictedClients ?? []);
+          for (const c of target.clients ?? []) {
+            if (hostClients.has(c)) {
+              // The host's own network is never blocked; only the account (if any) is.
+              hostNetwork = true;
+            } else if (shield.has(c)) {
+              // Shared with an earlier, connected player: stop new seats from it, keep theirs.
+              // A second removal from the same address bans it.
+              const kicks = (r.sharedKicks ??= {});
+              kicks[c] = (kicks[c] ?? 0) + 1;
+              restricted.add(c);
+              if (kicks[c] >= 2) banned.add(c);
+            } else banned.add(c);
           }
+          r.bannedClients = [...banned];
+          r.restrictedClients = [...restricted];
+          if (hostNetwork)
+            this.send(ws, {
+              type: 'notice',
+              message: target.user ? HOST_NETWORK_ACCOUNT_MESSAGE : HOST_NETWORK_GUEST_MESSAGE,
+            });
           for (const other of this.sockets())
             if (other.deserializeAttachment()?.playerId === target.id) {
               this.send(other, { type: 'kicked', message: KICKED_MESSAGE });
