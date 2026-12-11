@@ -869,13 +869,25 @@ try {
     assert.equal(await emojiName('たろう' + emoji), 'たろう' + emoji);
   assert.equal(await emojiName('\u202Eは\u200Dな\u{E0067}\u2066'), 'はな');
   assert.equal(await emojiName('a\u309B'), 'a');
-  // 20 graphemes of a 5-code-point emoji are allowed, and numbering never splits one.
-  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
-  assert.equal(await emojiName(family.repeat(20)), family.repeat(20));
-  assert.equal(await emojiName(family.repeat(20), false), family.repeat(16) + ' (2)');
-  for (const lone of ['\u309B', '\u309C', '\u00A8', ' \u309B\u309C ', '\u3099'])
+  // 20 flag graphemes (2 code points each) are allowed, and numbering never splits one.
+  const jp = '\u{1F1EF}\u{1F1F5}';
+  assert.equal(await emojiName(jp.repeat(20)), jp.repeat(20));
+  assert.equal(await emojiName(jp.repeat(20), false), jp.repeat(16) + ' (2)');
+  // A ZWJ chain is one grapheme however long: each keeps at most 10 code points (whole parts),
+  // and a name keeps at most 60 code points in total.
+  const man = '\u{1F468}';
+  assert.equal(await emojiName(Array(33).fill(man).join('‍')), Array(5).fill(man).join('‍'));
+  const family = '\u{1F468}‍\u{1F469}‍\u{1F467}';
+  assert.equal(await emojiName(family.repeat(12)), family.repeat(12));
+  const tooLong = await emojiJoin(family.repeat(13));
+  assert.equal(tooLong.status, 400);
+  assert.equal((await tooLong.json()).error, '名前が長すぎます。短くしてください');
+  assert.equal(await emojiName('1️⃣ばん'), '1️⃣ばん');
+  // Lone marks, and blank-looking letters (Hangul fillers, braille blank, default ignorables).
+  for (const lone of ['゛', '゜', '¨', ' ゛゜ ', '゙', 'ㅤ', 'ᅟᅠ', '⠀', 'ﾠ', '­͏᠎', '️︎'])
     assert.equal((await emojiJoin(lone)).status, 400, JSON.stringify(lone));
-  assert.equal((await emojiJoin(family.repeat(21))).status, 400);
+  assert.equal(await emojiName('なㅤま⠀え­'), 'なまえ');
+  assert.equal((await emojiJoin(jp.repeat(21))).status, 400);
   emojiHost.ws.send(JSON.stringify({ type: 'end' }));
   await emojiHost.wait((e) => e.phase === 'ended');
   ok();
@@ -935,10 +947,13 @@ try {
   kh.ws.send(JSON.stringify({ type: 'end' }));
   await kh.wait((e) => e.phase === 'ended');
   ok();
-  // A kick is a ban for the room's lifetime: the same address, or the same signed-in account
-  // from elsewhere, cannot join again. The host is never banned, even on a shared address.
+  // A kick bans for the room's lifetime: always the signed-in account, and the address only when
+  // the seat really connected and nobody still seated (host included) shares it. IPv6 bans and
+  // join limits use the /64 prefix.
   const ban = await room();
+  const age = () => ns.get(ns.idFromString(ban.id)).fetch('https://room/__age?ms=16000');
   const joinFrom = async (ip, name, user = null) => {
+    await age();
     const r = await api(`/api/rooms/${ban.id}/join`, {
       method: 'POST',
       user,
@@ -957,30 +972,66 @@ try {
     await m.wait((e) => e.type === 'state');
     return m;
   };
-  const banHost = await connectAs((await joinFrom('203.0.113.200', '主催', 'user_host')).body);
-  const anon = await joinFrom('203.0.113.201', 'あらし');
-  const anonWs = await connectAs(anon.body);
-  const signed = await joinFrom('203.0.113.202', 'ログイン', 'user_other');
-  const signedWs = await connectAs(signed.body);
-  const sameAsHost = await connectAs((await joinFrom('203.0.113.200', 'おなじWi-Fi')).body);
-  for (const m of [anonWs, signedWs, sameAsHost]) {
+  const seated = async (ip, name, user = null) => {
+    const j = await joinFrom(ip, name, user);
+    assert.equal(j.status, 200, `${ip} ${name}`);
+    return connectAs(j.body);
+  };
+  const banHost = await seated('203.0.113.200', '主催', 'user_host');
+  const kick = async (m) => {
     banHost.ws.send(JSON.stringify({ type: 'kick', playerId: m.id }));
-    await m.wait((e) => e.type === 'kicked');
-  }
-  for (const [ip, user] of [
-    ['203.0.113.201', null],
-    ['203.0.113.203', 'user_other'],
-    ['203.0.113.200', null],
-  ]) {
+    if (m.ws) await m.wait((e) => e.type === 'kicked');
+    else await banHost.wait((e) => e.type === 'state' && !e.players.some((p) => p.id === m.id));
+  };
+  const NETWORK = 'この通信環境からはこの対戦に参加できません。主催者に確認してください';
+  const KICKED = '主催者によって退出になりました';
+  const expectJoin = async (ip, user, status, error) => {
     const again = await joinFrom(ip, 'もういちど', user);
-    assert.equal(again.status, 403, `${ip} ${user}`);
-    assert.equal(again.body.error, '主催者によって退出になりました');
-  }
-  assert.equal((await joinFrom('203.0.113.204', 'べつの人')).status, 200);
-  // The host on the banned shared address is not banned (409: already connected, not 403).
-  assert.equal((await joinFrom('203.0.113.200', '主催', 'user_host')).status, 409);
+    assert.equal(again.status, status, `${ip} ${user}: ${JSON.stringify(again.body)}`);
+    if (error) assert.equal(again.body.error, error);
+  };
+  // Own address, connected: the address is banned; others there get the network message.
+  await kick(await seated('203.0.113.201', 'あらし'));
+  await expectJoin('203.0.113.201', null, 403, NETWORK);
+  // Signed in: the account is banned anywhere ("removed"), and its own address too.
+  await kick(await seated('203.0.113.202', 'ログイン', 'user_other'));
+  await expectJoin('203.0.113.203', 'user_other', 403, KICKED);
+  await expectJoin('203.0.113.202', null, 403, NETWORK);
+  // Same address as the host: the address is not banned (school/family Wi-Fi).
+  await kick(await seated('203.0.113.200', 'おなじWi-Fi'));
+  await expectJoin('203.0.113.200', null, 200);
+  // Same address as another seated player: not banned either.
+  const neighbour = await seated('203.0.113.206', 'となり');
+  await kick(await seated('203.0.113.206', 'おなじ教室'));
+  await expectJoin('203.0.113.206', null, 200);
+  assert.ok(neighbour);
+  // A seat that never opened a socket: only the seat goes, not the address.
+  const ghost = await joinFrom('203.0.113.205', 'まぼろし');
+  await kick({ id: ghost.body.playerId });
+  await expectJoin('203.0.113.205', null, 200);
+  // IPv6: the whole /64 is banned; another /64 is not.
+  await kick(await seated('2001:db8:1:2:aaaa::1', 'ろくばん'));
+  await expectJoin('2001:db8:1:2:bbbb::2', null, 403, NETWORK);
+  await expectJoin('2001:0db8:0001:0002:0:0:0:3', null, 403, NETWORK);
+  await expectJoin('2001:db8:1:3::1', null, 200);
+  await expectJoin('203.0.113.204', null, 200);
+  // The host on any address is never banned (409: already connected, not 403).
+  assert.equal((await joinFrom('203.0.113.201', '主催', 'user_host')).status, 409);
   banHost.ws.send(JSON.stringify({ type: 'end' }));
   await banHost.wait((e) => e.phase === 'ended');
+  // The per-IP join limit also counts an IPv6 /64 as one client.
+  const v6Room = await room();
+  const v6Join = (ip) =>
+    api(`/api/rooms/${v6Room.id}/join`, {
+      method: 'POST',
+      user: null,
+      data: { name: '' },
+      headers: { 'CF-Connecting-IP': ip },
+    });
+  for (let i = 0; i < 20; i++)
+    assert.equal((await v6Join(`2001:db8:9:9:${(i + 1).toString(16)}::1`)).status, 400);
+  assert.equal((await v6Join('2001:db8:9:9:ffff::1')).status, 429);
+  assert.equal((await v6Join('2001:db8:9:a::1')).status, 400);
   ok();
   // A dead host socket (no frame for IDLE_MS) in the lobby: the host can join again without
   // the resume token and gets the host seat back; the dead socket is closed.

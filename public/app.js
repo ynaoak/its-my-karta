@@ -1566,11 +1566,20 @@ function fitPrompt() {
     box = text.closest('.yomi-front');
   text.style.fontSize = '';
   if (!box.clientHeight) return;
-  let size = parseFloat(getComputedStyle(text).fontSize);
-  while (box.scrollHeight > box.clientHeight + 1 && size > 12) {
-    size = Math.max(12, size * 0.9);
-    text.style.fontSize = size + 'px';
+  const fits = (px) => {
+    text.style.fontSize = px + 'px';
+    return box.scrollHeight <= box.clientHeight + 1;
+  };
+  // CSS の大きさが上限。入らなければ、12pxから上限の間で入るいちばん大きい大きさを二分探索で探す
+  let hi = parseFloat(getComputedStyle(text).fontSize),
+    lo = 12;
+  if (fits(hi)) return void (text.style.fontSize = '');
+  while (hi - lo > 0.5) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
   }
+  text.style.fontSize = lo + 'px';
 }
 new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
 function flipYomi(back, instant) {
@@ -1592,6 +1601,10 @@ function renderPlayers(b) {
   // 札が多い配信画面は順位表の高さが限られるので、6人から行を詰める
   $('players').dataset.count =
     b.players.length > 8 || (b.board?.length > 30 && b.players.length >= 6) ? 'many' : '';
+  // 札が多い配信画面で9人以上なら2列に並べる（上から順位順に左の列、右の列）
+  const two = b.board?.length > 30 && b.players.length > 8;
+  $('players').classList.toggle('two-col', two);
+  $('players').style.setProperty('--rows', Math.ceil(b.players.length / 2));
   // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
   $('players').classList.toggle('hosting', host && b.phase !== 'ended');
   // 作り直しの前に、退出ボタンにあったフォーカスの行を覚えておく
@@ -1618,7 +1631,10 @@ function renderPlayers(b) {
     }
     const score = document.createElement('b');
     score.className = 'score';
-    score.textContent = `${p.score}枚`;
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = '枚';
+    score.append(p.score, unit);
     el.append(chipFor(p.id), name, score);
     // 主催者だけに、ほかの参加者を退出させるボタンを出す
     if (host && !p.host && b.phase !== 'ended') {
@@ -1628,7 +1644,12 @@ function renderPlayers(b) {
       kick.setAttribute('aria-label', `${p.name}さんを退出させる`);
       kick.append(markFor('kick-mark', 'person_remove', '退出'));
       kick.onclick = () => {
-        if (confirm(`${p.name}さんを退出させますか？`)) send({ type: 'kick', playerId: p.id });
+        if (
+          confirm(
+            `${p.name}さんを退出させますか？同じ通信環境・アカウントからはこの対戦に再参加できなくなります`,
+          )
+        )
+          send({ type: 'kick', playerId: p.id });
       };
       el.append(kick);
     }

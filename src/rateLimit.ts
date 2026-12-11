@@ -76,6 +76,35 @@ export async function hashHex(text: string, salt?: string) {
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * The client's network for per-address limits and kick bans: the IPv4 address, or the /64 prefix
+ * of an IPv6 address (one home or phone usually gets a whole /64 and can rotate inside it).
+ */
 export function clientIp(req: Request) {
-  return req.headers.get('CF-Connecting-IP') || 'unknown';
+  return networkOf(req.headers.get('CF-Connecting-IP') || 'unknown');
+}
+export function networkOf(ip: string) {
+  ip = ip.trim().toLowerCase().split('%')[0];
+  if (!ip.includes(':')) return ip;
+  const parts = (s: string) => (s ? s.split(':') : []);
+  const [head, tail] = ip.split('::');
+  let h = parts(head),
+    t = tail === undefined ? [] : parts(tail);
+  // IPv4-mapped / embedded IPv4 at the end (::ffff:192.0.2.1): that is the IPv4 client.
+  const last = (t.length ? t : h).at(-1) ?? '';
+  if (last.includes('.')) {
+    const rest = [...h, ...t].slice(0, -1).map((x) => parseInt(x || '0', 16));
+    if (rest.every((x) => x === 0 || x === 0xffff)) return last;
+    if (t.length) t = [...t.slice(0, -1), '0', '0'];
+    else h = [...h.slice(0, -1), '0', '0'];
+  }
+  if (tail === undefined && h.length !== 8) return ip;
+  const full = [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t];
+  if (full.length !== 8 || full.some((x) => !/^[0-9a-f]{1,4}$/.test(x))) return ip;
+  return (
+    full
+      .slice(0, 4)
+      .map((x) => parseInt(x, 16).toString(16))
+      .join(':') + '::/64'
+  );
 }

@@ -48,8 +48,10 @@ interface Room {
   lastSkip?: { card: string; round: number; reason: 'allLocked' | 'timeout'; at: number };
   /** Players the host removed: their resume tokens are gone and /resume answers 403. */
   kicked?: string[];
-  /** Address and user HMACs of removed players: /join from them answers 403 (room lifetime). */
-  banned?: string[];
+  /** Account HMACs of removed players: /join from them answers 403 (room lifetime). */
+  bannedUsers?: string[];
+  /** Address HMACs of removed players (never one the host or a seated player shares). */
+  bannedClients?: string[];
 }
 /** A read card that nobody takes within this time is put back so the round cannot stall. */
 export const CARD_TIMEOUT_MS = 30_000;
@@ -85,6 +87,9 @@ const MAX_PLAYERS = 12;
 /** Close code for a player the host removed; the client must not reconnect. */
 export const KICKED_CODE = 4003;
 const KICKED_MESSAGE = '主催者によって退出になりました';
+/** For someone else on a removed player's network: not "you were removed". */
+const NETWORK_BANNED_MESSAGE =
+  'この通信環境からはこの対戦に参加できません。主催者に確認してください';
 /**
  * Display name: NFKC, no control/format characters (bidi overrides, zero-width, newlines),
  * at most two combining marks in a row (no "zalgo"), single spaces; 1–20 characters.
@@ -104,23 +109,52 @@ export function cleanName(raw: unknown) {
     .replace(/^\p{M}+/u, '')
     .trim();
   assert(/[^\p{M}\s]/u.test(name), '名前を入力してください');
-  assert(graphemes(name).length <= 20, '名前は1〜20文字です');
-  return name;
+  // An emoji ZWJ chain is one grapheme however long it gets: keep at most GRAPHEME_MAX code
+  // points of each (whole ZWJ parts), and at most NAME_MAX_CODE_POINTS in total.
+  const capped = graphemes(name).map(capGrapheme).join('');
+  assert(graphemes(capped).length <= 20, '名前は1〜20文字です');
+  assert([...capped].length <= NAME_MAX_CODE_POINTS, '名前が長すぎます。短くしてください');
+  return capped;
+}
+const GRAPHEME_MAX = 10;
+const NAME_MAX_CODE_POINTS = 60;
+function capGrapheme(g: string) {
+  if ([...g].length <= GRAPHEME_MAX) return g;
+  const kept: string[] = [];
+  let size = 0;
+  for (const part of g.split('\u200D')) {
+    const n = [...part].length + (kept.length ? 1 : 0);
+    if (size + n > GRAPHEME_MAX) break;
+    kept.push(part);
+    size += n;
+  }
+  // Not a ZWJ chain (or its first part alone is too long): keep the first code points.
+  return kept.length ? kept.join('\u200D') : [...g].slice(0, GRAPHEME_MAX).join('');
 }
 const PICTOGRAPH = /\p{Extended_Pictographic}/u;
 const EMOJI_EXTRA = /[\uFE0F\u{1F3FB}-\u{1F3FF}]/u;
 const TAG = /[\u{E0020}-\u{E007F}]/u;
+/** Invisible or blank-looking characters: controls, format, default-ignorables and fillers. */
+const INVISIBLE = /[\p{C}\p{Default_Ignorable_Code_Point}\u115F\u1160\u3164\uFFA0\u2800]/u;
+/** Characters a VS16 (emoji presentation) may follow: pictographs and keycap bases. */
+const EMOJI_BASE = /[\p{Extended_Pictographic}#*0-9\u{1F1E6}-\u{1F1FF}]/u;
 /**
- * Drop control/format characters (bidi overrides, zero-width, newlines), except the ones emoji
- * need: a ZWJ between two pictographs (👨‍👩‍👧, ❤️‍🔥) and tag characters after 🏴 (subdivision flags).
+ * Drop control/format/default-ignorable characters and blank fillers (bidi overrides,
+ * zero-width, newlines, Hangul and braille blanks), except the ones emoji need: VS16 after a
+ * pictograph or keycap base, a ZWJ between two pictographs (👨‍👩‍👧, ❤️‍🔥) and tag characters
+ * after 🏴 (subdivision flags).
  */
 function stripInvisible(text: string) {
   const chars = [...text],
     out: string[] = [];
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i];
-    if (!/\p{C}/u.test(c)) {
+    if (!INVISIBLE.test(c)) {
       out.push(c);
+      continue;
+    }
+    if (c === '\uFE0F') {
+      if (out.length && EMOJI_BASE.test(out[out.length - 1])) out.push(c);
       continue;
     }
     if (c === '\u200D') {
@@ -454,14 +488,20 @@ export class KarutaRoom extends DurableObject<Env> {
         if (path === '/join') {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
           const b = await body(req);
-          // A removed player cannot come back through the invite URL (same address or account).
-          // The host (owner) is never banned, even when sharing an address with a removed guest.
-          assert(
-            b.user === r.owner ||
-              ![b.client, b.userKey].some((k) => typeof k === 'string' && r.banned?.includes(k)),
-            KICKED_MESSAGE,
-            403,
-          );
+          // A removed player cannot come back through the invite URL (same account, or the same
+          // address when that was safe to ban). The host (owner) is never banned.
+          if (b.user !== r.owner) {
+            assert(
+              !(typeof b.userKey === 'string' && r.bannedUsers?.includes(b.userKey)),
+              KICKED_MESSAGE,
+              403,
+            );
+            assert(
+              !(typeof b.client === 'string' && r.bannedClients?.includes(b.client)),
+              NETWORK_BANNED_MESSAGE,
+              403,
+            );
+          }
           const name = cleanName(b.name);
           const now = Date.now();
           // Dead sockets (no frame for IDLE_MS) give up their seat, and the host role.
@@ -603,10 +643,15 @@ export class KarutaRoom extends DurableObject<Env> {
           assert(target && !target.host, 'この参加者は退出させられません', 400);
           r.players = r.players.filter((x) => x !== target);
           r.kicked = [...(r.kicked ?? []), target.id];
-          // Ban the addresses (salted hashes) and the account it used, for this room only.
-          r.banned = [
-            ...new Set([...(r.banned ?? []), ...(target.clients ?? []), target.user ?? '']),
-          ].filter(Boolean);
+          // Ban for this room only: always the account (if signed in). The address only when the
+          // seat really connected and nobody still seated (the host included) shares it, so a
+          // classroom or family Wi-Fi is not locked out with the removed person.
+          if (target.user) r.bannedUsers = [...new Set([...(r.bannedUsers ?? []), target.user])];
+          if (target.conn) {
+            const shared = new Set(r.players.flatMap((x) => x.clients ?? []));
+            const own = (target.clients ?? []).filter((c) => !shared.has(c));
+            r.bannedClients = [...new Set([...(r.bannedClients ?? []), ...own])];
+          }
           for (const other of this.sockets())
             if (other.deserializeAttachment()?.playerId === target.id) {
               this.send(other, { type: 'kicked', message: KICKED_MESSAGE });
