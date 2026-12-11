@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { setup } from './harness.mjs';
-const { mf, tokens } = await setup();
+const { mf, tokens } = await setup({ joinLimit: 1000 });
 let browser;
 try {
   const base = (await mf.ready).origin;
@@ -250,6 +250,36 @@ try {
   await guest2.locator('#player-name').fill('まつ人');
   await guest2.locator('#join-room').click();
   await host2.locator('#players').getByText('まつ人', { exact: false }).waitFor();
+  // The host can remove a player (confirm first); the removed page does not reconnect.
+  const guest3 = await page(tokens.user_other);
+  await guest3.goto(invite2);
+  await guest3.locator('#player-name').fill('あばれる');
+  await guest3.locator('#join-room').click();
+  const kickButton = host2.getByRole('button', { name: 'あばれるさんを退出させる' });
+  await kickButton.waitFor();
+  assert.equal(await host2.getByRole('button', { name: 'まつ人さんを退出させる' }).count(), 1);
+  assert.equal(await host2.locator('#players .kick').count(), 2, 'not on the host row');
+  await guest3.locator('#players').getByText('まつ人', { exact: false }).waitFor();
+  assert.equal(await guest3.locator('#players .kick').count(), 0, 'guests see no kick buttons');
+  assert.equal(await guest2.locator('#players .kick').count(), 0);
+  await kickButton.click();
+  assert.ok(host2.dialogs.includes('confirm'));
+  await guest3
+    .locator('#setup-title')
+    .filter({ hasText: '主催者によって退出になりました' })
+    .waitFor();
+  assert.equal(await guest3.locator('#game').isVisible(), false);
+  assert.equal(await guest3.locator('#create-room').isVisible(), false);
+  await host2.locator('#players').getByText('あばれる').waitFor({ state: 'detached' });
+  await guest3.waitForTimeout(2500);
+  assert.equal(
+    await guest3.evaluate(
+      (id) => sessionStorage.getItem('karuta-resume:' + id),
+      new URL(invite2).searchParams.get('room'),
+    ),
+    null,
+  );
+  assert.doesNotMatch(await guest3.locator('#notice-text').innerText(), /つなぎ直しています/);
   const ns = await mf.getDurableObjectNamespace('ROOMS');
   await ns
     .get(ns.idFromString(new URL(invite2).searchParams.get('room')))
@@ -266,7 +296,7 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log(
-    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, server idle close (4001) resumes the seat, expired-before-start screen, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
+    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, server idle close (4001) resumes the seat, host kick (confirm, no reconnect), expired-before-start screen, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
   );
 } finally {
   await browser?.close();

@@ -9,6 +9,8 @@ export interface Env {
   VOICEVOX_ENGINE_URL?: string;
   VOICEVOX_API_KEY?: string;
   RATE_SALT?: string;
+  /** Test harness only: raises the per-IP join limit for browser tests. */
+  TEST_JOIN_LIMIT?: string;
 }
 export interface Card {
   id: string;
@@ -32,9 +34,17 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Extra response headers, e.g. Retry-After on 429. */
+    public headers: Record<string, string> = {},
   ) {
     super(message);
   }
+}
+/** JSON error response for an HttpError, with its extra headers. */
+export function errorResponse(e: HttpError) {
+  const r = json({ error: e.message }, e.status);
+  for (const [k, v] of Object.entries(e.headers)) r.headers.set(k, v);
+  return r;
 }
 // no-store by default (tickets, decks, personal data). Public, user-independent JSON such as
 // /api/config passes 'no-cache' so the page stays eligible for the back/forward cache.
@@ -111,11 +121,18 @@ export function rules(v: any): Rules {
 export async function body(req: Request, max = 100_000, tooLarge?: string): Promise<any> {
   assert(req.headers.get('content-type')?.startsWith('application/json'), 'JSONが必要です', 415);
   const bytes = await readLimited(req, max, tooLarge);
+  let value: unknown;
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    value = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new HttpError(400, 'JSONが不正です');
   }
+  // Every endpoint expects an object: null, arrays and primitives are rejected up front.
+  assert(
+    value !== null && typeof value === 'object' && !Array.isArray(value),
+    'リクエストの形式が正しくありません',
+  );
+  return value as any;
 }
 export async function readLimited(
   req: { body: ReadableStream<Uint8Array> | null },

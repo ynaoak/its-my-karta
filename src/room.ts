@@ -42,6 +42,8 @@ interface Room {
   readAt?: number;
   /** The last card that went untaken; it stays on the board but is not drawn again right away. */
   lastSkip?: { card: string; round: number; reason: 'allLocked' | 'timeout'; at: number };
+  /** Players the host removed: their resume tokens are gone and /resume answers 403. */
+  kicked?: string[];
 }
 /** A read card that nobody takes within this time is put back so the round cannot stall. */
 export const CARD_TIMEOUT_MS = 30_000;
@@ -70,6 +72,46 @@ export const SWEEP_MS = 15_000;
 const NEXT_CARD_MS = 1500;
 /** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
 const SEAT_GRACE_MS = 60_000;
+/** A /join that never opened a WebSocket holds its seat only this long. */
+const PENDING_SEAT_MS = 15_000;
+/** Seats in a room, one of which is always kept for the host (owner). */
+const MAX_PLAYERS = 12;
+/** Close code for a player the host removed; the client must not reconnect. */
+export const KICKED_CODE = 4003;
+const KICKED_MESSAGE = '主催者によって退出になりました';
+/**
+ * Display name: NFKC, no control/format characters (bidi overrides, zero-width, newlines),
+ * at most two combining marks in a row (no "zalgo"), single spaces; 1–20 characters.
+ */
+export function cleanName(raw: unknown) {
+  if (typeof raw !== 'string' || raw.length > 200) throw new HttpError(400, '名前は1〜20文字です');
+  const name = raw
+    // Decompose first so precomposed letters count their marks, then cap and recompose.
+    .normalize('NFKD')
+    .replace(/\p{C}/gu, '')
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
+    .replace(/^\p{M}+/u, '')
+    .normalize('NFKC')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const length = [...name].length;
+  assert(length >= 1, '名前を入力してください');
+  assert(length <= 20, '名前は1〜20文字です');
+  return name;
+}
+/** Same name as someone else in the room: add " (2)", " (3)"… and keep it within 20 characters. */
+function uniqueName(name: string, taken: string[]) {
+  if (!taken.includes(name)) return name;
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`;
+    const candidate =
+      [...name]
+        .slice(0, 20 - suffix.length)
+        .join('')
+        .trimEnd() + suffix;
+    if (!taken.includes(candidate)) return candidate;
+  }
+}
 function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(32))]
     .map((x) => x.toString(16).padStart(2, '0'))
@@ -200,10 +242,12 @@ export class KarutaRoom extends DurableObject<Env> {
    * Sockets whose client went silent for IDLE_MS (phone lost signal, no close frame) are closed
    * and their players marked disconnected, so the others see 切断 and an all-locked card moves on.
    */
-  private sweep(now = Date.now()) {
+  private sweep(now = Date.now(), lobby = false) {
     const r = this.room!;
-    // Not in the lobby: nothing is waiting on anyone there, and a closed tab already sends a close.
-    if (r.phase !== 'memorize' && r.phase !== 'play') return false;
+    // Not in the lobby on a timer (hidden tabs ping rarely and nothing waits there); /join asks
+    // for it so a dead socket cannot hold a seat or the host role.
+    if (r.phase !== 'memorize' && r.phase !== 'play' && !(lobby && r.phase === 'lobby'))
+      return false;
     let changed = false;
     for (const ws of this.sockets()) {
       if (now - this.lastSeen(ws) <= IDLE_MS) continue;
@@ -214,11 +258,23 @@ export class KarutaRoom extends DurableObject<Env> {
       const p = r.players.find((x) => x.id === a?.playerId);
       if (p && p.connected && p.conn === a?.conn) {
         p.connected = false;
+        if (r.phase === 'lobby' && !p.host) p.joined = now;
         changed = true;
       }
     }
     if (changed) this.skipIfAllLocked(now);
     return changed;
+  }
+  /**
+   * Lobby seats without a live socket: a join that never connected is kept PENDING_SEAT_MS, a
+   * dropped seat SEAT_GRACE_MS (for a reload). The host seat always stays.
+   */
+  private prune(now = Date.now()) {
+    const r = this.room!;
+    if (r.phase !== 'lobby') return;
+    r.players = r.players.filter(
+      (p) => p.connected || p.host || now - p.joined < (p.conn ? SEAT_GRACE_MS : PENDING_SEAT_MS),
+    );
   }
   /** Every connected player has missed this card: nobody can take it, so move on. */
   private skipIfAllLocked(now = Date.now()) {
@@ -345,21 +401,24 @@ export class KarutaRoom extends DurableObject<Env> {
         if (path === '/status') return json({ phase: r.phase }, 200, 'no-cache');
         if (path === '/join') {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
-          r.players = r.players.filter(
-            (p) => p.connected || p.host || Date.now() - p.joined < SEAT_GRACE_MS,
-          );
           const b = await body(req);
-          assert(
-            typeof b.name === 'string' && b.name.trim().length >= 1 && b.name.trim().length <= 20,
-            '名前は1〜20文字です',
-          );
+          const name = cleanName(b.name);
+          const now = Date.now();
+          // Dead sockets (no frame for IDLE_MS) give up their seat, and the host role.
+          this.sweep(now, true);
+          this.prune(now);
           const host = b.user === r.owner;
           let p = host ? r.players.find((x) => x.host) : undefined;
           if (!p) {
-            assert(r.players.length < 12, '参加者は12人までです', 409);
+            // One seat stays free for the host until the host has joined.
+            const limit = host || r.players.some((x) => x.host) ? MAX_PLAYERS : MAX_PLAYERS - 1;
+            assert(r.players.length < limit, '参加者は12人までです', 409);
             p = {
               id: crypto.randomUUID(),
-              name: b.name.trim(),
+              name: uniqueName(
+                name,
+                r.players.map((x) => x.name),
+              ),
               score: 0,
               host,
               ticket: crypto.randomUUID(),
@@ -370,7 +429,10 @@ export class KarutaRoom extends DurableObject<Env> {
           } else {
             assert(!p.connected, '主催者は既に接続しています', 409);
             p.ticket = crypto.randomUUID();
-            p.name = b.name.trim();
+            p.name = uniqueName(
+              name,
+              r.players.filter((x) => x !== p).map((x) => x.name),
+            );
           }
           const resume = randomToken();
           p.resume = await sha256(resume);
@@ -381,6 +443,7 @@ export class KarutaRoom extends DurableObject<Env> {
         if (path === '/resume') {
           // Re-attach as the same player in any phase (reload or network drop): keeps id, score, host.
           const b = await body(req);
+          assert(!r.kicked?.includes(b.playerId), KICKED_MESSAGE, 403);
           const p = r.players.find((x) => x.id === b.playerId);
           // The seat is gone (dropped before the start): joining is closed, so say so plainly.
           assert(p || r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
@@ -470,6 +533,21 @@ export class KarutaRoom extends DurableObject<Env> {
           r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
           r.lastTake = undefined;
           await this.advance();
+        } else if (b.type === 'kick') {
+          // The host removes a player: seat (and score) gone, socket closed, token revoked.
+          assert(p.host, '主催者のみ退出させられます', 403);
+          const target = r.players.find((x) => x.id === b.playerId);
+          assert(target && !target.host, 'この参加者は退出させられません', 400);
+          r.players = r.players.filter((x) => x !== target);
+          r.kicked = [...(r.kicked ?? []), target.id];
+          for (const other of this.sockets())
+            if (other.deserializeAttachment()?.playerId === target.id) {
+              this.send(other, { type: 'kicked', message: KICKED_MESSAGE });
+              try {
+                other.close(KICKED_CODE, KICKED_MESSAGE);
+              } catch {}
+            }
+          this.skipIfAllLocked();
         } else if (b.type === 'end') {
           assert(p.host, '主催者のみ終了できます', 403);
           await this.finish('host');

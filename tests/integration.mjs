@@ -808,6 +808,209 @@ try {
   assert.equal(big.status, 413);
   assert.equal((await big.json()).error, '送信内容が大きすぎます');
   ok();
+  // Names: NFKC, no bidi/zero-width/control characters, at most two combining marks, unique.
+  const names = await room();
+  const nameHost = await join(names.id, 'user_host', '主催');
+  const joinName = (name, headers) =>
+    api(`/api/rooms/${names.id}/join`, { method: 'POST', user: null, data: { name }, headers });
+  const nameOf = async (name) => {
+    const r = await joinName(name);
+    assert.equal(r.status, 200, name);
+    const { playerId } = await r.json();
+    const s = await nameHost.wait(
+      (e) => e.type === 'state' && e.players.some((p) => p.id === playerId),
+    );
+    return s.players.find((p) => p.id === playerId).name;
+  };
+  assert.equal(await nameOf('\u202Eいえう\u202C\u200B'), 'いえう');
+  assert.equal(await nameOf('z' + '\u0301'.repeat(30) + 'a'), 'z\u0301\u0301a'.normalize('NFKC'));
+  assert.equal(await nameOf('\uFF21\uFF22\n\uFF76\uFF85\t \u3000x'), 'ABカナ x');
+  assert.equal(await nameOf('ゲスト'), 'ゲスト');
+  assert.equal(await nameOf('ゲスト'), 'ゲスト (2)');
+  assert.equal(await nameOf(' ゲスト '), 'ゲスト (3)');
+  assert.equal(await nameOf('主催'), '主催 (2)');
+  for (const [bad, error] of [
+    ['\u202E\u200B\u2066', '名前を入力してください'],
+    ['\u0301\u0301', '名前を入力してください'],
+    ['あ'.repeat(21), '名前は1〜20文字です'],
+    [42, '名前は1〜20文字です'],
+  ]) {
+    const r = await joinName(bad);
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, error);
+  }
+  nameHost.ws.send(JSON.stringify({ type: 'end' }));
+  await nameHost.wait((e) => e.phase === 'ended');
+  ok();
+  // Kick: host only, never the host; the seat and score go, the socket closes, resume is 403.
+  const kr = await room();
+  const kh = await join(kr.id, 'user_host', '主催'),
+    k1 = await join(kr.id, null, 'あばれる'),
+    k2 = await join(kr.id, null, 'のこる');
+  k1.ws.send(JSON.stringify({ type: 'kick', playerId: k2.id }));
+  await k1.wait((e) => e.type === 'error' && e.message === '主催者のみ退出させられます');
+  kh.ws.send(JSON.stringify({ type: 'kick', playerId: kh.id }));
+  await kh.wait((e) => e.type === 'error' && e.message === 'この参加者は退出させられません');
+  const beforeKick = kh.events.length;
+  kh.ws.send(JSON.stringify({ type: 'kick', playerId: k1.id }));
+  await k1.wait((e) => e.type === 'kicked' && e.message === '主催者によって退出になりました');
+  const afterKick = await kh.wait(
+    (e) =>
+      kh.events.indexOf(e) >= beforeKick &&
+      e.type === 'state' &&
+      !e.players.some((p) => p.id === k1.id),
+  );
+  assert.deepEqual(afterKick.players.map((p) => p.name).sort(), ['のこる', '主催'].sort());
+  const kickedResume = await api(`/api/rooms/${kr.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: k1.id, resume: k1.resume },
+  });
+  assert.equal(kickedResume.status, 403);
+  assert.equal((await kickedResume.json()).error, '主催者によって退出になりました');
+  // Also during play: the kicked player's score row disappears.
+  kh.ws.send(JSON.stringify({ type: 'start' }));
+  const kp = await kh.wait((e) => e.phase === 'play' && e.prompt);
+  k2.ws.send(
+    JSON.stringify({
+      type: 'tap',
+      card: cards.find((c) => c.text === kp.prompt.text).kana,
+      round: kp.round,
+    }),
+  );
+  await kh.wait((e) => e.type === 'state' && e.players.find((p) => p.id === k2.id)?.score === 1);
+  kh.ws.send(JSON.stringify({ type: 'kick', playerId: k2.id }));
+  await k2.wait((e) => e.type === 'kicked');
+  const kplay = await kh.wait(
+    (e) => e.type === 'state' && e.phase === 'play' && e.players.length === 1,
+  );
+  assert.equal(kplay.players[0].id, kh.id);
+  assert.equal(
+    (
+      await api(`/api/rooms/${kr.id}/resume`, {
+        method: 'POST',
+        user: null,
+        data: { playerId: k2.id, resume: k2.resume },
+      })
+    ).status,
+    403,
+  );
+  kh.ws.send(JSON.stringify({ type: 'end' }));
+  await kh.wait((e) => e.phase === 'ended');
+  ok();
+  // A dead host socket (no frame for IDLE_MS) in the lobby: the host can join again without
+  // the resume token and gets the host seat back; the dead socket is closed.
+  const dh = await room();
+  const deadHost = await join(dh.id, 'user_host', '主催');
+  const stillThere = await join(dh.id, null, 'まつ');
+  const busy = await api(`/api/rooms/${dh.id}/join`, {
+    method: 'POST',
+    data: { name: '主催' },
+  });
+  assert.equal(busy.status, 409);
+  await ns.get(ns.idFromString(dh.id)).fetch(`https://room/__idle?player=${deadHost.id}`);
+  const rehost = await json(`/api/rooms/${dh.id}/join`, {
+    method: 'POST',
+    data: { name: '主催' },
+  });
+  assert.equal(rehost.playerId, deadHost.id);
+  const rehostWs = await api(`/api/rooms/${dh.id}/ws?ticket=${rehost.ticket}`, {
+    user: null,
+    headers: { Upgrade: 'websocket' },
+  });
+  assert.equal(rehostWs.status, 101);
+  const hostAgain = monitor(rehostWs.webSocket);
+  const hostBack = await hostAgain.wait((e) => e.type === 'state');
+  assert.equal(hostBack.players.find((p) => p.id === deadHost.id).host, true);
+  assert.equal(hostBack.players.find((p) => p.id === stillThere.id).connected, true);
+  hostAgain.ws.send(JSON.stringify({ type: 'end' }));
+  await hostAgain.wait((e) => e.phase === 'ended');
+  ok();
+  // Seats: joins that never opened a socket expire after 15 s, and one seat stays for the host.
+  const full = await room();
+  const pending = [];
+  for (let i = 0; i < 11; i++)
+    pending.push(
+      await json(`/api/rooms/${full.id}/join`, {
+        method: 'POST',
+        user: null,
+        data: { name: 'まち' + i },
+      }),
+    );
+  const twelfth = await api(`/api/rooms/${full.id}/join`, {
+    method: 'POST',
+    user: null,
+    data: { name: 'じゅうに' },
+  });
+  assert.equal(twelfth.status, 409);
+  assert.equal((await twelfth.json()).error, '参加者は12人までです');
+  const fullHost = await join(full.id, 'user_host', '主催');
+  assert.equal(fullHost.events.find((e) => e.type === 'state').players.length, 12);
+  await ns.get(ns.idFromString(full.id)).fetch('https://room/__age?ms=16000');
+  const freed = await join(full.id, null, 'あとから');
+  const freedState = await freed.wait((e) => e.type === 'state');
+  assert.deepEqual(freedState.players.map((p) => p.name).sort(), ['あとから', '主催'].sort());
+  fullHost.ws.send(JSON.stringify({ type: 'end' }));
+  await fullHost.wait((e) => e.phase === 'ended');
+  ok();
+  // Per-IP limit on joining (20 a minute), counted before the body is read.
+  const ipRoom = await room();
+  const sameIp = { 'CF-Connecting-IP': '198.51.100.20' };
+  const joinIp = (headers, name = 'たくさん') =>
+    api(`/api/rooms/${ipRoom.id}/join`, {
+      method: 'POST',
+      user: null,
+      data: { name },
+      headers,
+    });
+  for (let i = 0; i < 20; i++) assert.equal((await joinIp({ ...sameIp }, '')).status, 400);
+  const ipLimited = await joinIp({ ...sameIp });
+  assert.equal(ipLimited.status, 429);
+  assert.ok(Number(ipLimited.headers.get('Retry-After')) >= 1);
+  assert.match((await ipLimited.json()).error, /^参加の操作が多すぎます。/);
+  assert.equal((await joinIp({ 'CF-Connecting-IP': '198.51.100.21' })).status, 200);
+  ok();
+  // Per-user limits on writes: rooms 20 / 10 min, uploads 60 / 10 min, VOICEVOX 120 / 10 min.
+  for (const [path, max, message] of [
+    ['/api/rooms', 20, '対戦の作成が多すぎます'],
+    ['/api/upload/image', 60, 'アップロードが多すぎます'],
+    ['/api/voicevox/generate', 120, '音声の生成が多すぎます'],
+  ]) {
+    for (let i = 0; i < max; i++) {
+      const r = await api(path, { method: 'POST', user: 'user_limit', raw: '{', headers: {} });
+      assert.notEqual(r.status, 429, `${path} #${i + 1}`);
+    }
+    const limited = await api(path, { method: 'POST', user: 'user_limit', raw: '{' });
+    assert.equal(limited.status, 429, path);
+    const wait = Number(limited.headers.get('Retry-After'));
+    assert.ok(wait >= 1 && wait <= 600, `Retry-After ${wait}`);
+    assert.ok((await limited.json()).error.startsWith(message + '。'));
+    // Another user is not affected.
+    assert.notEqual(
+      (await api(path, { method: 'POST', user: 'user_other', raw: '{' })).status,
+      429,
+    );
+  }
+  ok();
+  // JSON bodies that are not objects: 400, not 500.
+  for (const raw of ['null', '[]', '1', '"x"'])
+    for (const [path, user] of [
+      // user_other: user_host is close to its room-creation limit by now.
+      ['/api/rooms', 'user_other'],
+      [`/api/rooms/${ipRoom.id}/join`, null],
+      [`/api/rooms/${ipRoom.id}/resume`, null],
+      ['/api/decks', 'user_other'],
+    ]) {
+      const r = await api(path, {
+        method: 'POST',
+        user,
+        raw,
+        headers: { 'Content-Type': 'application/json' },
+      });
+      assert.equal(r.status, 400, `${path} ${raw}`);
+      assert.equal((await r.json()).error, 'リクエストの形式が正しくありません');
+    }
+  ok();
   console.log(
     `PASS ${checks} integration groups: real D1, R2, Clerk JWT verification, concurrent capture, all/time/target/host/expiry deletion`,
   );

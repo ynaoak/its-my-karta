@@ -743,6 +743,7 @@ function roomClosed(id, message) {
   notice(`${message}。新しい対戦は主催者の招待URLから参加してください`, true);
 }
 const RECONNECTING = '接続が切れました。つなぎ直しています…';
+const KICKED = '主催者によって退出になりました';
 function showReconnecting() {
   const message = RECONNECTING;
   $('game-message').textContent = message;
@@ -872,6 +873,7 @@ async function resumeRoom(id) {
   if (r.status === 410 && b.final) renderFinal(id, saved, b.final);
   else if (r.status === 404 || r.status === 410) roomClosed(id, 'この対戦は終了しました');
   else if (r.status === 409) roomClosed(id, 'この対戦はすでに始まっています');
+  else if (r.status === 403 && b.error === KICKED) roomClosed(id, KICKED);
   else if (r.status === 403) {
     // 合言葉が合わない（開始前に席が空いた）：参加フォームから入り直してもらう
     forgetResume(id);
@@ -979,6 +981,11 @@ function connectRoom(id, b) {
     stopHeartbeat();
     stopSound();
     if (game?.phase === 'ended') return;
+    // 主催者に退出させられた：つなぎ直さず、参加フォームも出さない
+    if (e.code === 4003) {
+      roomClosed(id, KICKED);
+      return;
+    }
     if (e.code === 4000) {
       setConnectionState('closed');
       $('game-message').textContent =
@@ -1482,7 +1489,7 @@ function icons() {
   link.id = 'icon-font';
   link.rel = 'stylesheet';
   link.href =
-    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,wifi_off&display=block';
+    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,person_remove,wifi_off&display=block';
   link.onload = () =>
     document.fonts
       .load('48px "Material Symbols Outlined"', 'emoji_events')
@@ -1540,10 +1547,19 @@ function fitBoard() {
       w = Math.min((W - gap * (cols - 1)) / cols, ((H - gap * (rows - 1)) / rows) * 0.8);
     if (w > best[1]) best = [cols, w];
   }
+  const w = Math.floor(best[1]) + 'px';
+  if (
+    board.style.getPropertyValue('--card-w') === w &&
+    board.style.getPropertyValue('--cols') === String(best[0])
+  )
+    return;
   board.style.setProperty('--cols', best[0]);
-  board.style.setProperty('--card-w', Math.floor(best[1]) + 'px');
+  board.style.setProperty('--card-w', w);
 }
-new ResizeObserver(() => fitBoard()).observe($('board').parentElement);
+// 札の欄の大きさは左の列（読み札・順位表）の中身でも変わるので、札の欄そのものも見る
+const boardObserver = new ResizeObserver(() => fitBoard());
+boardObserver.observe($('board').parentElement);
+boardObserver.observe($('board'));
 // 長い読み札は、札の中に収まるまで文字を少しずつ小さくする
 function fitPrompt() {
   const text = $('prompt-text'),
@@ -1567,11 +1583,15 @@ function flipYomi(back, instant) {
   } else flip.classList.toggle('is-back', back);
 }
 function renderPlayers(b) {
+  const host = !!b.players.find((p) => p.id === playerId)?.host;
+  if (host && b.phase !== 'ended') icons();
   const sorted = [...b.players].sort((a, b) => b.score - a.score),
-    sig = JSON.stringify([playerId, sorted]);
+    sig = JSON.stringify([playerId, b.phase === 'ended', sorted]);
   if (sig === playersSig) return;
   playersSig = sig;
   $('players').dataset.count = b.players.length > 8 ? 'many' : '';
+  // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
+  $('players').classList.toggle('hosting', host && b.phase !== 'ended');
   $('players').replaceChildren();
   for (const p of sorted) {
     const el = document.createElement('span');
@@ -1593,6 +1613,18 @@ function renderPlayers(b) {
     score.className = 'score';
     score.textContent = `${p.score}枚`;
     el.append(chipFor(p.id), name, score);
+    // 主催者だけに、ほかの参加者を退出させるボタンを出す
+    if (host && !p.host && b.phase !== 'ended') {
+      const kick = document.createElement('button');
+      kick.type = 'button';
+      kick.className = 'kick';
+      kick.setAttribute('aria-label', `${p.name}さんを退出させる`);
+      kick.append(markFor('kick-mark', 'person_remove', '退出'));
+      kick.onclick = () => {
+        if (confirm(`${p.name}さんを退出させますか？`)) send({ type: 'kick', playerId: p.id });
+      };
+      el.append(kick);
+    }
     $('players').append(el);
   }
 }
@@ -1922,6 +1954,7 @@ function renderGame(b) {
     board.replaceChildren();
     board.dataset.room = roomId;
     $('game').classList.toggle('big-deck', b.board.length > 30);
+    $('game').classList.toggle('many-cards', b.board.length > 24);
     for (const c of b.board) {
       const button = document.createElement('button');
       button.dataset.id = c.id;

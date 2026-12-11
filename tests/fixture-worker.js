@@ -46,6 +46,15 @@ export class KarutaRoom extends Base {
       await this.ctx.storage.setAlarm(Date.now() + 80);
       return Response.json({ ok: true });
     }
+    if (path === '/__age') {
+      // Make every seat look older by ?ms (for the never-connected / dropped seat windows).
+      const ms = Number(new URL(req.url).searchParams.get('ms'));
+      const r = await this.ctx.storage.get('room');
+      for (const p of r.players) p.joined -= ms;
+      this.room = r;
+      await this.ctx.storage.put('room', r);
+      return Response.json({ ok: true });
+    }
     if (path === '/__finalExpire') {
       const f = await this.ctx.storage.get('final');
       f.expiresAt = Date.now() + 80;

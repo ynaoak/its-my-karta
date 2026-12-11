@@ -4,7 +4,7 @@ import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { setup } from './harness.mjs';
-const { mf, tokens } = await setup();
+const { mf, tokens } = await setup({ joinLimit: 1000 });
 let browser;
 let checks = 0;
 try {

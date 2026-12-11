@@ -2,6 +2,7 @@ import { user } from './auth';
 import { VOICES } from './voicevox-catalog';
 import { assert, body, json, readLimited, type Env } from './types';
 import { sniff, store } from './media';
+import { rateLimit } from './rateLimit';
 async function call(env: Env, path: string, init: RequestInit = {}) {
   const root = new URL(env.VOICEVOX_ENGINE_URL!);
   assert(
@@ -28,7 +29,7 @@ export async function voicevox(req: Request, env: Env) {
     'Not found',
     404,
   );
-  await user(req, env);
+  await rateLimit(env, 'voicevox', (await user(req, env))!);
   assert(env.VOICEVOX_ENGINE_URL, 'VOICEVOXエンジンが未設定です', 503);
   const b = await body(req);
   assert(

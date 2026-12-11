@@ -34,7 +34,7 @@ export function parseHeaders(text) {
     return [...out.values()];
   };
 }
-export async function setup({ engine = false } = {}) {
+export async function setup({ engine = false, joinLimit } = {}) {
   const staticHeaders = parseHeaders(await readFile('public/_headers', 'utf8'));
   const scriptPath = `.cache/test-worker-${randomUUID()}.mjs`;
   const engineRequests = [];
@@ -67,6 +67,8 @@ export async function setup({ engine = false } = {}) {
         CLERK_PUBLISHABLE_KEY: 'pk_test_' + Buffer.from(domain + '$').toString('base64'),
         CLERK_JWT_KEY: publicPem,
         CLERK_AUTHORIZED_PARTIES: 'https://karta.test',
+        // Browser tests join many times from one address; integration keeps the real limit.
+        ...(joinLimit ? { TEST_JOIN_LIMIT: String(joinLimit) } : {}),
         ...(engine
           ? {
               VOICEVOX_ENGINE_URL: 'https://engine.karta.test',
@@ -159,7 +161,7 @@ export async function setup({ engine = false } = {}) {
     );
   }
   const tokens = {};
-  for (const id of ['user_host', 'user_other'])
+  for (const id of ['user_host', 'user_other', 'user_limit'])
     tokens[id] = await new SignJWT({ sid: 'sess_test', azp: 'https://karta.test', sts: 'active' })
       .setProtectedHeader({ alg: 'RS256', typ: 'JWT', cat: 'cl_B7d4PD111AAA' })
       .setIssuer('https://' + domain)
@@ -167,11 +169,15 @@ export async function setup({ engine = false } = {}) {
       .setIssuedAt()
       .setExpirationTime('1h')
       .sign(privateKey);
+  let ipSeq = 0;
   const api = async (
     path,
     { method = 'GET', user = 'user_host', data, raw, headers = {} } = {},
   ) => {
     if (user) headers.Authorization = 'Bearer ' + tokens[user];
+    // A distinct client address per request unless a test sets one (per-IP limits are tested
+    // explicitly with fixed addresses).
+    headers['CF-Connecting-IP'] ??= `192.0.2.${(ipSeq = (ipSeq % 250) + 1)}`;
     if (data !== undefined) headers['Content-Type'] = 'application/json';
     return mf.dispatchFetch('https://karta.test' + path, {
       method,

@@ -67,7 +67,7 @@ export function validateSetRequest(b: any): SetRequest {
 }
 
 // Keyed with RATE_SALT when set (HMAC-SHA-256); plain SHA-256 otherwise.
-async function hashHex(text: string, salt?: string) {
+export async function hashHex(text: string, salt?: string) {
   const data = new TextEncoder().encode(text);
   let digest: ArrayBuffer;
   if (salt) {
