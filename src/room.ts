@@ -14,6 +14,10 @@ interface Player {
   conn?: string;
   /** Round in which this player tapped a wrong card (お手つき); no taps until the next card. */
   lockedRound?: number;
+  /** HMACs (RATE_SALT) of the addresses this player joined/resumed from, for a kick ban. */
+  clients?: string[];
+  /** HMAC of the signed-in user id, if any, for a kick ban. */
+  user?: string;
 }
 interface Attachment {
   playerId: string;
@@ -44,6 +48,8 @@ interface Room {
   lastSkip?: { card: string; round: number; reason: 'allLocked' | 'timeout'; at: number };
   /** Players the host removed: their resume tokens are gone and /resume answers 403. */
   kicked?: string[];
+  /** Address and user HMACs of removed players: /join from them answers 403 (room lifetime). */
+  banned?: string[];
 }
 /** A read card that nobody takes within this time is put back so the round cannot stall. */
 export const CARD_TIMEOUT_MS = 30_000;
@@ -85,32 +91,78 @@ const KICKED_MESSAGE = '主催者によって退出になりました';
  */
 export function cleanName(raw: unknown) {
   if (typeof raw !== 'string' || raw.length > 200) throw new HttpError(400, '名前は1〜20文字です');
-  const name = raw
+  const name = stripInvisible(
     // Decompose first so precomposed letters count their marks, then cap and recompose.
-    .normalize('NFKD')
-    .replace(/\p{C}/gu, '')
+    raw.normalize('NFKD'),
+  )
     .replace(/(\p{M}{2})\p{M}+/gu, '$1')
-    .replace(/^\p{M}+/u, '')
+    // Marks with no letter to sit on (start, or after a space: 「゛」 decomposes to space + mark).
+    .replace(/(^|\s)\p{M}+/gu, '$1')
     .normalize('NFKC')
     .replace(/\s+/gu, ' ')
+    .trim()
+    .replace(/^\p{M}+/u, '')
     .trim();
-  const length = [...name].length;
-  assert(length >= 1, '名前を入力してください');
-  assert(length <= 20, '名前は1〜20文字です');
+  assert(/[^\p{M}\s]/u.test(name), '名前を入力してください');
+  assert(graphemes(name).length <= 20, '名前は1〜20文字です');
   return name;
+}
+const PICTOGRAPH = /\p{Extended_Pictographic}/u;
+const EMOJI_EXTRA = /[\uFE0F\u{1F3FB}-\u{1F3FF}]/u;
+const TAG = /[\u{E0020}-\u{E007F}]/u;
+/**
+ * Drop control/format characters (bidi overrides, zero-width, newlines), except the ones emoji
+ * need: a ZWJ between two pictographs (👨‍👩‍👧, ❤️‍🔥) and tag characters after 🏴 (subdivision flags).
+ */
+function stripInvisible(text: string) {
+  const chars = [...text],
+    out: string[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i];
+    if (!/\p{C}/u.test(c)) {
+      out.push(c);
+      continue;
+    }
+    if (c === '\u200D') {
+      // The last kept character before any VS16/skin tone must be a pictograph, and so the next.
+      let j = out.length - 1;
+      while (j >= 0 && EMOJI_EXTRA.test(out[j])) j--;
+      if (j >= 0 && PICTOGRAPH.test(out[j]) && PICTOGRAPH.test(chars[i + 1] ?? '')) out.push(c);
+      continue;
+    }
+    if (TAG.test(c)) {
+      const prev = out[out.length - 1];
+      if (prev === '\u{1F3F4}' || (prev && TAG.test(prev) && prev !== '\u{E007F}')) out.push(c);
+    }
+  }
+  return out.join('');
+}
+/** User-perceived characters (an emoji sequence counts once). */
+function graphemes(text: string): string[] {
+  if (typeof Intl.Segmenter === 'function')
+    return [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(text)].map(
+      (x) => x.segment,
+    );
+  return [...text];
 }
 /** Same name as someone else in the room: add " (2)", " (3)"… and keep it within 20 characters. */
 function uniqueName(name: string, taken: string[]) {
   if (!taken.includes(name)) return name;
   for (let n = 2; ; n++) {
     const suffix = ` (${n})`;
+    // Cut whole graphemes so an emoji sequence is never split.
     const candidate =
-      [...name]
+      graphemes(name)
         .slice(0, 20 - suffix.length)
         .join('')
         .trimEnd() + suffix;
     if (!taken.includes(candidate)) return candidate;
   }
+}
+/** Keep the last few address hashes a player used (a phone changes networks). */
+function remember(p: Player, client: unknown) {
+  if (typeof client !== 'string' || !/^[a-f0-9]{64}$/.test(client)) return;
+  p.clients = [...(p.clients ?? []).filter((c) => c !== client), client].slice(-4);
 }
 function randomToken() {
   return [...crypto.getRandomValues(new Uint8Array(32))]
@@ -402,6 +454,14 @@ export class KarutaRoom extends DurableObject<Env> {
         if (path === '/join') {
           assert(r.phase === 'lobby', 'この対戦はすでに始まっています', 409);
           const b = await body(req);
+          // A removed player cannot come back through the invite URL (same address or account).
+          // The host (owner) is never banned, even when sharing an address with a removed guest.
+          assert(
+            b.user === r.owner ||
+              ![b.client, b.userKey].some((k) => typeof k === 'string' && r.banned?.includes(k)),
+            KICKED_MESSAGE,
+            403,
+          );
           const name = cleanName(b.name);
           const now = Date.now();
           // Dead sockets (no frame for IDLE_MS) give up their seat, and the host role.
@@ -434,6 +494,8 @@ export class KarutaRoom extends DurableObject<Env> {
               r.players.filter((x) => x !== p).map((x) => x.name),
             );
           }
+          remember(p, b.client);
+          if (typeof b.userKey === 'string') p.user = b.userKey;
           const resume = randomToken();
           p.resume = await sha256(resume);
           await this.save();
@@ -456,6 +518,7 @@ export class KarutaRoom extends DurableObject<Env> {
             403,
           );
           p.ticket = crypto.randomUUID();
+          remember(p, b.client);
           await this.save();
           return json({ ticket: p.ticket, playerId: p.id });
         }
@@ -540,6 +603,10 @@ export class KarutaRoom extends DurableObject<Env> {
           assert(target && !target.host, 'この参加者は退出させられません', 400);
           r.players = r.players.filter((x) => x !== target);
           r.kicked = [...(r.kicked ?? []), target.id];
+          // Ban the addresses (salted hashes) and the account it used, for this room only.
+          r.banned = [
+            ...new Set([...(r.banned ?? []), ...(target.clients ?? []), target.user ?? '']),
+          ].filter(Boolean);
           for (const other of this.sockets())
             if (other.deserializeAttachment()?.playerId === target.id) {
               this.send(other, { type: 'kicked', message: KICKED_MESSAGE });

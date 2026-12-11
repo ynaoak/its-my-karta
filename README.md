@@ -7,6 +7,7 @@
 - 46音ごとの文章、画像選択・縮小、お絵描き、JSON入出力、ブラウザ下書き
 - Clerkログイン、ユーザー別のD1クラウド保存・読込・削除、同時編集の競合検知
 - 主催者のみ対戦作成・開始・終了。ゲストはログインせず最大12人で参加
+- 荒らし対策：主催者は参加者を退出させられる（同じ通信元・アカウントからは同じ対戦に入り直せない）。名前の制御文字・書式文字を除去（絵文字の並びは保持）。参加はIPごとに1分20回、対戦作成・アップロード・VOICEVOX生成は利用者ごとに回数制限（超えると429とRetry-After）
 - 記憶時間の後、ランダムな読み札を表示・自動読み上げ。同じ札配置で先着タップをサーバー判定
 - 全札終了、制限時間、目標枚数先取の3ルール
 - 配信画面モード：対戦画面の「配信画面にする」（または招待URLに `&view=stream`、例 `/?room=…&view=stream`）で、パソコン幅（900px以上）の全画面・16:9キャプチャ向け表示に切り替え。読み札のめくり演出、札をとった人の色と番号つき表示、順位表、結果発表。Escで戻り、設定は端末に保存
@@ -56,11 +57,11 @@ npm run dev
 npx wrangler login
 npx wrangler r2 bucket create its-my-karta-media
 npx wrangler d1 create its-my-karta-db
-# database_name が作成したD1名と一致することを確認（database_idで固定することも可能）
+# database_name が作成したD1名と一致することを確認（database_idで固定してもよい）
 npx wrangler secret put CLERK_PUBLISHABLE_KEY
 npx wrangler secret put CLERK_JWT_KEY
 npx wrangler secret put CLERK_AUTHORIZED_PARTIES
-npx wrangler secret put RATE_SALT   # ランダムな長い文字列（事前登録のレート制限ハッシュ用）
+npx wrangler secret put RATE_SALT   # ランダムな長い文字列（IP・利用者IDのハッシュ用。レート制限と退出者の記録）
 npm run db:migrate:remote
 npm run deploy
 ```

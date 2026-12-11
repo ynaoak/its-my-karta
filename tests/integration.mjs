@@ -841,6 +841,43 @@ try {
   }
   nameHost.ws.send(JSON.stringify({ type: 'end' }));
   await nameHost.wait((e) => e.phase === 'ended');
+  // (A fresh room: the one above is nearly full.)
+  const emojiRoom = await room();
+  const emojiHost = await join(emojiRoom.id, 'user_host', '主催');
+  const emojiJoin = (name) =>
+    api(`/api/rooms/${emojiRoom.id}/join`, { method: 'POST', user: null, data: { name } });
+  const emojiName = async (name, age = true) => {
+    // Joins that never connect expire after 15 s; age them so the room never fills up.
+    if (age) await ns.get(ns.idFromString(emojiRoom.id)).fetch('https://room/__age?ms=16000');
+    const r = await emojiJoin(name);
+    assert.equal(r.status, 200, name);
+    const { playerId } = await r.json();
+    const st = await emojiHost.wait(
+      (e) => e.type === 'state' && e.players.some((p) => p.id === playerId),
+    );
+    return st.players.find((p) => p.id === playerId).name;
+  };
+  // Emoji sequences survive (ZWJ between pictographs, VS16, subdivision-flag tags); bidi and
+  // zero-width characters elsewhere are still removed.
+  for (const emoji of [
+    '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}',
+    '\u{1F3F4}\u200D\u2620\uFE0F',
+    '\u2764\uFE0F\u200D\u{1F525}',
+    '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
+    '\u{1F44B}\u{1F3FD}',
+  ])
+    assert.equal(await emojiName('たろう' + emoji), 'たろう' + emoji);
+  assert.equal(await emojiName('\u202Eは\u200Dな\u{E0067}\u2066'), 'はな');
+  assert.equal(await emojiName('a\u309B'), 'a');
+  // 20 graphemes of a 5-code-point emoji are allowed, and numbering never splits one.
+  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+  assert.equal(await emojiName(family.repeat(20)), family.repeat(20));
+  assert.equal(await emojiName(family.repeat(20), false), family.repeat(16) + ' (2)');
+  for (const lone of ['\u309B', '\u309C', '\u00A8', ' \u309B\u309C ', '\u3099'])
+    assert.equal((await emojiJoin(lone)).status, 400, JSON.stringify(lone));
+  assert.equal((await emojiJoin(family.repeat(21))).status, 400);
+  emojiHost.ws.send(JSON.stringify({ type: 'end' }));
+  await emojiHost.wait((e) => e.phase === 'ended');
   ok();
   // Kick: host only, never the host; the seat and score go, the socket closes, resume is 403.
   const kr = await room();
@@ -897,6 +934,53 @@ try {
   );
   kh.ws.send(JSON.stringify({ type: 'end' }));
   await kh.wait((e) => e.phase === 'ended');
+  ok();
+  // A kick is a ban for the room's lifetime: the same address, or the same signed-in account
+  // from elsewhere, cannot join again. The host is never banned, even on a shared address.
+  const ban = await room();
+  const joinFrom = async (ip, name, user = null) => {
+    const r = await api(`/api/rooms/${ban.id}/join`, {
+      method: 'POST',
+      user,
+      data: { name },
+      headers: { 'CF-Connecting-IP': ip },
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const connectAs = async (t) => {
+    const r = await api(`/api/rooms/${ban.id}/ws?ticket=${t.ticket}`, {
+      user: null,
+      headers: { Upgrade: 'websocket' },
+    });
+    const m = monitor(r.webSocket);
+    m.id = t.playerId;
+    await m.wait((e) => e.type === 'state');
+    return m;
+  };
+  const banHost = await connectAs((await joinFrom('203.0.113.200', '主催', 'user_host')).body);
+  const anon = await joinFrom('203.0.113.201', 'あらし');
+  const anonWs = await connectAs(anon.body);
+  const signed = await joinFrom('203.0.113.202', 'ログイン', 'user_other');
+  const signedWs = await connectAs(signed.body);
+  const sameAsHost = await connectAs((await joinFrom('203.0.113.200', 'おなじWi-Fi')).body);
+  for (const m of [anonWs, signedWs, sameAsHost]) {
+    banHost.ws.send(JSON.stringify({ type: 'kick', playerId: m.id }));
+    await m.wait((e) => e.type === 'kicked');
+  }
+  for (const [ip, user] of [
+    ['203.0.113.201', null],
+    ['203.0.113.203', 'user_other'],
+    ['203.0.113.200', null],
+  ]) {
+    const again = await joinFrom(ip, 'もういちど', user);
+    assert.equal(again.status, 403, `${ip} ${user}`);
+    assert.equal(again.body.error, '主催者によって退出になりました');
+  }
+  assert.equal((await joinFrom('203.0.113.204', 'べつの人')).status, 200);
+  // The host on the banned shared address is not banned (409: already connected, not 403).
+  assert.equal((await joinFrom('203.0.113.200', '主催', 'user_host')).status, 409);
+  banHost.ws.send(JSON.stringify({ type: 'end' }));
+  await banHost.wait((e) => e.phase === 'ended');
   ok();
   // A dead host socket (no frame for IDLE_MS) in the lobby: the host can join again without
   // the resume token and gets the host seat back; the dead socket is closed.
@@ -969,21 +1053,33 @@ try {
   assert.ok(Number(ipLimited.headers.get('Retry-After')) >= 1);
   assert.match((await ipLimited.json()).error, /^参加の操作が多すぎます。/);
   assert.equal((await joinIp({ 'CF-Connecting-IP': '198.51.100.21' })).status, 200);
+  // Rejected requests write nothing (no D1 write amplification).
+  const hitRows = async () =>
+    (await db.prepare('SELECT COUNT(*) AS n FROM set_request_hits').first()).n;
+  const rowsAtLimit = await hitRows();
+  for (let i = 0; i < 5; i++) assert.equal((await joinIp({ ...sameIp })).status, 429);
+  assert.equal(await hitRows(), rowsAtLimit);
   ok();
-  // Per-user limits on writes: rooms 20 / 10 min, uploads 60 / 10 min, VOICEVOX 120 / 10 min.
+  // Per-user limits on writes: rooms 20 / 10 min, uploads 200 / 10 min, VOICEVOX 120 / 10 min.
   for (const [path, max, message] of [
     ['/api/rooms', 20, '対戦の作成が多すぎます'],
-    ['/api/upload/image', 60, 'アップロードが多すぎます'],
+    ['/api/upload/image', 200, 'アップロードが多すぎます'],
     ['/api/voicevox/generate', 120, '音声の生成が多すぎます'],
   ]) {
+    const firstHit = Date.now();
     for (let i = 0; i < max; i++) {
       const r = await api(path, { method: 'POST', user: 'user_limit', raw: '{', headers: {} });
       assert.notEqual(r.status, 429, `${path} #${i + 1}`);
     }
+    const rowsFull = await hitRows();
     const limited = await api(path, { method: 'POST', user: 'user_limit', raw: '{' });
     assert.equal(limited.status, 429, path);
+    // Retry-After: when the oldest hit in the window (the first request) leaves it.
     const wait = Number(limited.headers.get('Retry-After'));
-    assert.ok(wait >= 1 && wait <= 600, `Retry-After ${wait}`);
+    const left = 600 - (Date.now() - firstHit) / 1000;
+    assert.ok(wait <= 600 && wait >= Math.floor(left) - 1, `Retry-After ${wait} vs ${left}`);
+    assert.equal((await api(path, { method: 'POST', user: 'user_limit', raw: '{' })).status, 429);
+    assert.equal(await hitRows(), rowsFull, 'rejected requests are not recorded');
     assert.ok((await limited.json()).error.startsWith(message + '。'));
     // Another user is not affected.
     assert.notEqual(

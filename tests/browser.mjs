@@ -2,9 +2,9 @@ import { installClerkFixture } from './clerk-fixture.mjs';
 import { existsSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { setup } from './harness.mjs';
-const { mf, tokens } = await setup({ joinLimit: 1000 });
+const { mf, tokens, api } = await setup({ joinLimit: 1000 });
 let browser;
 let checks = 0;
 try {
@@ -725,6 +725,147 @@ try {
   await empty.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
   assert.equal(await empty.locator('#table-status').innerText(), '');
   checks++;
+  // 札46枚・12人の配信画面：読み札の文字の大きさ、順位表が収まること、退出ボタンの代わりの文字、フォーカス
+  const image = (
+    await (
+      await api('/api/upload/image', { method: 'POST', raw: await readFile('public/icon-192.png') })
+    ).json()
+  ).url;
+  const bigCards = [
+    ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん',
+  ].map((k) => ({ kana: k, text: k + 'かるたの よみふだ です たのしく あそぼう', image }));
+  const bigRoom = await (
+    await api('/api/rooms', {
+      method: 'POST',
+      data: { cards: bigCards, rules: { mode: 'all', memorizeSeconds: 0 } },
+    })
+  ).json();
+  const big = await page();
+  await big.setViewportSize({ width: 1280, height: 720 });
+  await big.goto(`${base}/?room=${bigRoom.id}&view=stream`);
+  await big.locator('#login').click();
+  await big.getByText('テスト利用者', { exact: true }).waitFor();
+  await big.locator('#player-name').fill('はいしんしゃ');
+  await big.locator('#join-room').click();
+  await big.locator('#start-game').waitFor({ state: 'visible' });
+  if (!(await big.evaluate(() => document.body.classList.contains('stream-mode'))))
+    await big.locator('#stream-toggle').click();
+  const bigBots = [];
+  const addBots = async (n) => {
+    for (let i = 0; i < n; i++) {
+      const name = i % 2 ? 'ながいなまえのリスナーさんです' : `ゲスト${bigBots.length + 1}`;
+      const j = await (
+        await api(`/api/rooms/${bigRoom.id}/join`, { method: 'POST', data: { name }, user: null })
+      ).json();
+      const r = await mf.dispatchFetch(
+        `https://karta.test/api/rooms/${bigRoom.id}/ws?ticket=${j.ticket}`,
+        { headers: { Upgrade: 'websocket' } },
+      );
+      const ws = r.webSocket,
+        states = [];
+      ws.accept();
+      ws.addEventListener('message', (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'state') states.push(m);
+      });
+      bigBots.push({ ws, states });
+    }
+    await big.locator('#players .player').nth(bigBots.length).waitFor();
+  };
+  // 行がすべて画面内にあるか、順位表の中を送れば最後の行まで画面内に出せる
+  const rowsReachable = () =>
+    big.evaluate(() => {
+      const list = document.getElementById('players'),
+        box = list.getBoundingClientRect(),
+        rows = [...list.children],
+        inside = (r) => r.top >= -1 && r.bottom <= innerHeight + 1,
+        scrolls =
+          getComputedStyle(list).overflowY === 'auto' && list.scrollHeight > list.clientHeight;
+      const all = rows.every((e) => inside(e.getBoundingClientRect()));
+      list.scrollTop = list.scrollHeight;
+      const last = rows.at(-1).getBoundingClientRect(),
+        reach = inside(last) && last.bottom <= box.bottom + 1;
+      list.scrollTop = 0;
+      return { fits: inside(box), all, reach: all || (scrolls && reach), n: rows.length };
+    });
+  await addBots(7);
+  assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 8 });
+  await addBots(4);
+  assert.deepEqual(
+    { ...(await rowsReachable()), all: true },
+    { fits: true, all: true, reach: true, n: 12 },
+  );
+  // アイコンのフォントが読めないときは、アイコン名の文字ではなく × を見せる
+  assert.deepEqual(
+    await big.evaluate(() => {
+      const kick = document.querySelector('#players .kick'),
+        row = kick.closest('.player').getBoundingClientRect(),
+        r = kick.getBoundingClientRect();
+      return [
+        document.body.classList.contains('icons-ready'),
+        getComputedStyle(kick.querySelector('.material-symbols-outlined')).display,
+        getComputedStyle(kick.querySelector('.kick-mark'), '::before').content.includes('×'),
+        kick.innerText.includes('person_remove'),
+        r.right <= row.right + 1 && r.height <= row.height,
+      ];
+    }),
+    [false, 'none', true, false, true],
+  );
+  await big.locator('#start-game').click();
+  await big.locator('#yomi-flip:not(.is-back)').waitFor();
+  await big.waitForTimeout(300);
+  const bigLayout = () =>
+    big.evaluate(() => ({
+      font: parseFloat(getComputedStyle(document.getElementById('prompt-text')).fontSize),
+      card: document.querySelector('#board button').getBoundingClientRect().width,
+      board: document.getElementById('board').getBoundingClientRect().bottom <= innerHeight,
+    }));
+  const at720 = await bigLayout();
+  assert.ok(at720.font >= 24 && at720.card >= 84 && at720.board, JSON.stringify(at720));
+  // 退出ボタンにフォーカスがあるまま順位表が描き直されても、同じ人のボタンに残る
+  const kickFor = big.locator('#players .kick').first();
+  const kickId = await kickFor.evaluate((e) => e.closest('.player').dataset.id);
+  await kickFor.focus();
+  const now = bigBots[0].states.at(-1);
+  bigBots[0].ws.send(
+    JSON.stringify({
+      type: 'tap',
+      round: now.round,
+      card: now.board.find((c) => now.prompt.text.startsWith(c.kana)).id,
+    }),
+  );
+  await big.locator('#players .score').filter({ hasText: '1枚' }).waitFor();
+  assert.equal(
+    await big.evaluate(() =>
+      document.activeElement.classList.contains('kick')
+        ? document.activeElement.closest('.player').dataset.id
+        : document.activeElement.tagName,
+    ),
+    kickId,
+  );
+  // 退出させたあとは、同じ位置の行の退出ボタンへ移る
+  await big.locator('#players .kick').nth(1).click();
+  await big.waitForFunction(() => document.querySelectorAll('#players .player').length === 11);
+  assert.equal(await big.evaluate(() => document.activeElement.classList.contains('kick')), true);
+  await big.setViewportSize({ width: 900, height: 600 });
+  await big.waitForTimeout(300);
+  assert.deepEqual(
+    { ...(await rowsReachable()), all: true },
+    { fits: true, all: true, reach: true, n: 11 },
+  );
+  assert.ok((await bigLayout()).font >= 20);
+  // 通常画面でも札が多いときは列を増やし、札の欄がおよそ1画面に収まる
+  await big.setViewportSize({ width: 1280, height: 720 });
+  await big.locator('#stream-toggle').click();
+  await big.waitForFunction(() => !document.body.classList.contains('stream-mode'));
+  assert.ok(
+    await big.evaluate(() => {
+      const b = document.getElementById('board').getBoundingClientRect();
+      return b.height <= innerHeight && document.querySelector('#board button').offsetWidth >= 64;
+    }),
+  );
+  for (const b of bigBots) b.ws.close();
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -734,7 +875,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();

@@ -1589,9 +1589,16 @@ function renderPlayers(b) {
     sig = JSON.stringify([playerId, b.phase === 'ended', sorted]);
   if (sig === playersSig) return;
   playersSig = sig;
-  $('players').dataset.count = b.players.length > 8 ? 'many' : '';
+  // 札が多い配信画面は順位表の高さが限られるので、6人から行を詰める
+  $('players').dataset.count =
+    b.players.length > 8 || (b.board?.length > 30 && b.players.length >= 6) ? 'many' : '';
   // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
   $('players').classList.toggle('hosting', host && b.phase !== 'ended');
+  // 作り直しの前に、退出ボタンにあったフォーカスの行を覚えておく
+  const active = document.activeElement,
+    rows = [...$('players').children],
+    was = active?.classList.contains('kick') ? active.closest('.player') : null,
+    wasAt = rows.indexOf(was);
   $('players').replaceChildren();
   for (const p of sorted) {
     const el = document.createElement('span');
@@ -1627,6 +1634,18 @@ function renderPlayers(b) {
     }
     $('players').append(el);
   }
+  // 同じ人の退出ボタンへ戻す。その人が抜けたときは同じ位置の行、なければ参加者の欄へ
+  if (!was) return;
+  const now = [...$('players').children],
+    row = now.find((r) => r.dataset.id === was.dataset.id),
+    next =
+      row?.querySelector('.kick') ||
+      now
+        .slice(wasAt)
+        .concat(now.slice(0, wasAt).reverse())
+        .map((r) => r.querySelector('.kick'))
+        .find(Boolean);
+  (next || $('players')).focus({ preventScroll: !next });
 }
 // お手つきの印は名前の前に置く（行の幅や色の帯は変えない）
 function syncLocks(b) {

@@ -12,7 +12,14 @@ import {
   HttpError,
   type Env,
 } from './types';
-import { rateLimit, clientIp } from './rateLimit';
+import { rateLimit, clientIp, hashHex } from './rateLimit';
+/** Salted hashes of the client address and account, so a room can ban a removed player. */
+async function clientKeys(env: Env, req: Request, who: string | null) {
+  return {
+    client: await hashHex('client:' + clientIp(req), env.RATE_SALT),
+    ...(who ? { userKey: await hashHex('user:' + who, env.RATE_SALT) } : {}),
+  };
+}
 import { upload, serve } from './media';
 import { voicevox } from './voicevox';
 import { setRequests, cleanupHits } from './setRequests';
@@ -149,7 +156,11 @@ export default {
             new Request('https://room/join', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: b.name, user: who }),
+              body: JSON.stringify({
+                name: b.name,
+                user: who,
+                ...(await clientKeys(env, req, who)),
+              }),
             }),
           );
         }
@@ -162,7 +173,11 @@ export default {
             new Request('https://room/resume', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ playerId: b.playerId, resume: b.resume }),
+              body: JSON.stringify({
+                playerId: b.playerId,
+                resume: b.resume,
+                ...(await clientKeys(env, req, null)),
+              }),
             }),
           );
         }
