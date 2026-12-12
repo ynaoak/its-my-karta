@@ -1214,6 +1214,125 @@ try {
       cleared45.font >= 14,
     JSON.stringify({ scrolled45, counting45, cleared45 }),
   );
+  // 高さの境（520px・720px）の上下で、高い画面の文は低い画面より小さくしない（0.5pxまで）
+  const setCredit = (t) =>
+    big.evaluate((t) => {
+      document.getElementById('prompt-credit').textContent = t;
+    }, t);
+  const setReading = (t) =>
+    big.evaluate((t) => {
+      const text = document.getElementById('prompt-text'),
+        n = [...t].length;
+      text.textContent = t;
+      text.className = n > 70 ? 'len-l' : n > 30 ? 'len-m' : '';
+    }, t);
+  // 順位表の詰め方は画面の大きさが変わったときに決め直すので、少し動かしてから測る
+  const resizeTo = async (width, height) => {
+    await big.setViewportSize({ width: width + 2, height });
+    await big.waitForTimeout(150);
+    await big.setViewportSize({ width, height });
+    await big.waitForTimeout(300);
+  };
+  for (const [width, low, high, noted] of [
+    [900, 519, 520, false],
+    [1280, 719, 720, false],
+    [1280, 719, 720, true],
+    [1920, 719, 720, false],
+    [1920, 719, 720, true],
+  ]) {
+    await setCredit(noted ? 'VOICEVOX:春日部つむぎ' : '');
+    await note(noted ? longNote : '');
+    await resizeTo(width, low);
+    const below = await readingState();
+    await resizeTo(width, high);
+    const above = await readingState();
+    assert.ok(
+      above.len >= 22 && above.font >= below.font - 0.5,
+      `${width}x${low}/${high} note=${noted} ${JSON.stringify({ below, above })}`,
+    );
+  }
+  // 横長で低い配信画面（1920x720）でも、音声のクレジットと3行の知らせが出ていて文が2行以上見え、
+  // 続きの下向きの印はクレジットにも文にも重ならない
+  const boxes = () =>
+    big.evaluate(() => {
+      const rect = (e) => {
+          if (!e || e.hidden) return null;
+          const b = e.getBoundingClientRect();
+          return [b.left, b.top, b.right, b.bottom];
+        },
+        r = (id) => rect(document.getElementById(id)),
+        box = document.getElementById('prompt-text').closest('.yomi-front');
+      return {
+        box: rect(box),
+        text: r('prompt-text'),
+        credit: r('prompt-credit'),
+        cue: r('prompt-more'),
+        countdown: r('card-timeout-text'),
+        boxFits: box.scrollHeight <= box.clientHeight + 1,
+      };
+    });
+  const overlaps = (a, b) =>
+    !!a && !!b && a[0] < b[2] - 0.5 && b[0] < a[2] - 0.5 && a[1] < b[3] - 0.5 && b[1] < a[3] - 0.5;
+  for (const reading of [said45, 'ながいよみふだ '.repeat(24) + 'おしまい']) {
+    await setReading(reading);
+    await setCredit('VOICEVOX:春日部つむぎ');
+    await note(longNote);
+    await resizeTo(1920, 720);
+    const state = await readingState(),
+      g = await boxes();
+    assert.ok(
+      state.lines >= 2 &&
+        g.boxFits &&
+        g.credit[3] <= g.box[3] &&
+        !overlaps(g.cue, g.credit) &&
+        !overlaps(g.cue, g.text) &&
+        !overlaps(g.credit, g.text),
+      `1920x720 ${state.len} ${JSON.stringify({ state, g })}`,
+    );
+  }
+  await note('');
+  // スマホを縦にした通常の画面でも、200字ほどの読み札と音声のクレジットが札に収まり、
+  // 残り秒数の合図は文に重ならず、文は全部見えるか送れる枠になる
+  await setReading('ながいよみふだ '.repeat(30).slice(0, 200));
+  await setCredit('VOICEVOX:春日部つむぎ');
+  await resizeTo(360, 560);
+  await big.evaluate(() => {
+    const box = document.getElementById('card-timeout');
+    document.getElementById('card-timeout-text').textContent = 'あと5秒で次の札へ';
+    box.hidden = false;
+    Object.defineProperty(box, 'hidden', { configurable: true, get: () => false, set() {} });
+  });
+  await big.waitForTimeout(300);
+  {
+    const g = await boxes(),
+      state = await readingState(),
+      text = await big.evaluate(() => {
+        const t = document.getElementById('prompt-text');
+        return {
+          stream: document.body.classList.contains('stream-mode'),
+          all: t.scrollHeight <= t.clientHeight + 1,
+          scrolls: t.getAttribute('tabindex') === '0' && t.scrollHeight > t.clientHeight + 1,
+        };
+      });
+    assert.ok(
+      !text.stream &&
+        (text.all || text.scrolls) &&
+        state.lines >= 2 &&
+        g.boxFits &&
+        g.credit[1] >= g.box[1] &&
+        g.credit[3] <= g.box[3] &&
+        !overlaps(g.countdown, g.text) &&
+        !overlaps(g.countdown, g.credit) &&
+        !overlaps(g.cue, g.credit),
+      `360x560 ${JSON.stringify({ state, text, g })}`,
+    );
+  }
+  await big.evaluate(() => {
+    const box = document.getElementById('card-timeout');
+    delete box.hidden;
+    box.hidden = true;
+  });
+  await setReading(said45);
   await big.evaluate(() => {
     document.getElementById('prompt-credit').textContent = '';
   });

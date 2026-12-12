@@ -1588,6 +1588,7 @@ function fitPrompt() {
   const text = $('prompt-text'),
     box = text.closest('.yomi-front');
   text.style.fontSize = '';
+  box.classList.remove('squeezed');
   // 前に合わせたときの送れる枠の状態（ぼかし・下向きの印）を外してから測る。外さないと、前の印の位置で札が
   // はみ出して見えたり、知らせが消えて高さが戻っても小さいまま送れる枠に残ったりする。
   // キーボードで文の欄にいるときは、フォーカスを失わないよう tabindex だけは残す（見た目には効かない）
@@ -1608,6 +1609,13 @@ function fitPrompt() {
   // CSS の大きさが上限。入らなければ、12pxから上限の間で入るいちばん大きい大きさを二分探索で探す
   let hi = parseFloat(getComputedStyle(text).fontSize),
     lo = 12;
+  if (fits(hi)) {
+    text.style.fontSize = '';
+    return scrollable();
+  }
+  // CSS の大きさで入らないときだけ、札を詰める決まり（配信画面の squeezed）にしてから大きさを探す。
+  // 詰めるかどうかを画面の高さではなく文が入るかで決めるので、高い画面ほど文が小さくなる段差ができない
+  box.classList.add('squeezed');
   if (fits(hi)) {
     text.style.fontSize = '';
     return scrollable();
@@ -1656,12 +1664,15 @@ function promptCue() {
   if (!more) return;
   // 印は札の下の余白（残り秒数の合図のためにいつもあけてある）の左端、文の左にそろえて置く。
   // 右の残り秒数の文字にも、下端の帯にも、余白より上の音声のクレジットにも重ねない。
-  // 余白が印と帯の高さより狭いときだけ、印を上（文の下端のぼかしの上）にずらす
+  // 余白が印と帯の高さより狭いときは、印を余白の上端にそろえる（帯に少しかかっても、上のクレジットや文には重ねない）
   const pad = parseFloat(getComputedStyle(box).paddingBottom) || 0,
     bar = parseFloat(getComputedStyle(box.querySelector('.card-timeout-bar')).height) || 4,
     size = cue.offsetHeight || 20,
-    room = pad - bar - size;
-  cue.style.top = box.clientHeight - pad + (room > 0 ? room / 2 : room) + 'px';
+    room = pad - bar - size,
+    credit = $('prompt-credit');
+  let top = box.clientHeight - pad + Math.max(room / 2, 0);
+  if (credit.textContent) top = Math.max(top, credit.offsetTop + credit.offsetHeight);
+  cue.style.top = top + 'px';
   cue.style.left = text.offsetLeft + text.clientLeft + 'px';
 }
 $('prompt-text').addEventListener('scroll', promptCue, { passive: true });

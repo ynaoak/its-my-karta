@@ -1962,13 +1962,17 @@ body.stream-mode {
   display: none !important;
 }
 /* 読み札の欄（札と「もう一度」）の最低の高さ。文言の行や期限の知らせが出ても読み札はここまでしか縮めず、
-   足りない分は順位表を詰めて（2列にして）あける */
+   足りない分は順位表を詰めて（2列にして）あける。560px以上の高さでは同じ決まりにして、
+   高い画面ほど知らせが出たときの文が小さくなる段差を作らない */
 .stream-mode #game {
-  --yomi-min: min(180px, 34vh);
+  --yomi-min: min(200px, 34vh);
 }
 /* 札が多いときは読み札と順位表を左の1列にまとめ、札の列を広くとる。
-   順位表は高さの3分の1ほどまでにして、はみ出す分は順位表の中で送る（読み札の高さを先に確保する） */
+   順位表は高さの3分の1ほどまでにして、はみ出す分は順位表の中で送る（読み札の高さを先に確保する）。
+   左の列の余白や小さな文字は、16:9より横長の画面（1920x720の窓など）では高さに合わせた大きさ（--u）にして、
+   横幅につれて大きくなった余白や知らせの文字で読み札の文の高さが削られないようにする（16:9以下の画面では1vwと同じ） */
 .stream-mode #game.big-deck {
+  --u: min(1vw, 1.78vh);
   grid-template-columns: minmax(0, 24fr) minmax(0, 76fr);
   grid-template-rows: auto auto auto minmax(var(--yomi-min), 1fr) fit-content(36%) auto;
   grid-template-areas:
@@ -1979,16 +1983,53 @@ body.stream-mode {
     'lead board'
     'msg board';
 }
+/* 高さの低い画面（520px未満）では順位表の上を詰める。段差を作らないよう、480〜520pxの間で少しずつ詰める */
 .stream-mode #game.big-deck .players {
-  margin-top: clamp(8px, 0.8vw, 16px);
+  margin-top: clamp(
+    4px,
+    calc(clamp(8px, calc(var(--u) * 0.8), 16px) - (520px - 100vh) * 0.1),
+    clamp(8px, calc(var(--u) * 0.8), 16px)
+  );
 }
 .stream-mode #game.big-deck #results {
   grid-area: 3 / 2 / 7 / 3;
 }
+/* 高さの低い画面（960x540・900x500など）では、札の上の余白と「もう一度聞く」を小さくして札の文の高さを残す。
+   段差で文が小さくなることのないよう、520〜560pxの間で少しずつ詰める */
 .stream-mode #game.big-deck .yomi-front {
-  padding: clamp(10px, 1vw, 22px) clamp(12px, 1.1vw, 24px);
-  padding-bottom: calc(clamp(16px, 1.3vw, 24px) + 14px);
+  padding: clamp(10px, var(--u), 22px) clamp(12px, calc(var(--u) * 1.1), 24px);
+  padding-top: clamp(
+    4px,
+    calc(clamp(10px, var(--u), 22px) - (560px - 100vh) * 0.15),
+    clamp(10px, var(--u), 22px)
+  );
+  padding-bottom: calc(clamp(16px, calc(var(--u) * 1.3), 24px) + 14px);
   border-left-width: 10px;
+}
+.stream-mode #game.big-deck .yomi-front > span {
+  font-size: clamp(14px, calc(var(--u) * 1.1), 22px);
+}
+.stream-mode #game.big-deck .yomi-front small {
+  font-size: clamp(11px, calc(var(--u) * 0.8), 16px);
+}
+.stream-mode #game.big-deck .card-timeout {
+  font-size: clamp(16px, calc(var(--u) * 1.3), 24px);
+}
+.stream-mode #game.big-deck .card-timeout-bar {
+  height: clamp(4px, calc(var(--u) * 0.4), 8px);
+}
+.stream-mode #game.big-deck .yomi > #replay {
+  min-height: clamp(
+    28px,
+    calc(36px - (560px - 100vh) * 0.2),
+    clamp(36px, calc(var(--u) * 2.6), 52px)
+  );
+  margin-top: clamp(4px, calc(8px - (560px - 100vh) * 0.1), 8px);
+  padding-block: clamp(2px, calc(4px - (560px - 100vh) * 0.05), 4px);
+  font-size: clamp(12px, calc(var(--u) * 0.85), 17px);
+}
+.stream-mode #game.big-deck #game-message {
+  font-size: clamp(14px, calc(var(--u) * 1.1), 22px);
 }
 .stream-mode #game.big-deck #prompt-text {
   line-height: 1.4;
@@ -2615,10 +2656,23 @@ body:not(.stream-mode) #game.ended .yomi {
 body:not(.stream-mode) #game.ended .players {
   display: none;
 }
+/* スマホを縦にしたときも、読み札は画面の半分ほどまでにし、長い文は文の部分だけを送れる枠にする
+   （fitPrompt が12pxまで縮めても入らないとき）。音声のクレジットは枠の中に残し、残り秒数の合図は文と重ねない */
 @media (max-width: 750px) {
   .in-game .yomi-front {
+    display: flex;
+    flex-direction: column;
     max-height: 45vh;
     overflow: hidden;
+  }
+  .in-game .yomi-front > :not(#prompt-text) {
+    flex: none;
+  }
+  .in-game #prompt-text {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 @media (max-width: 599px) {
@@ -3067,56 +3121,36 @@ body:not(.icons-ready) #prompt-more::before {
   }
 }
 /* 札が多く高さの低い配信画面（960x540・900x500など）では、読み札の欄の最低の高さを下げて、
-   折り返した知らせが出ても順位表の全員を入れる。「もう一度聞く」と札の上の余白を小さくして、札の文の高さは残す */
+   折り返した知らせが出ても順位表の全員を入れる。520〜559pxの間は高さにつれて増やし（札の上の余白などを詰める分より速く）、
+   知らせが出たときに高い画面ほど文が小さくなる段差を作らない（560pxでは上の決まりの高さに増える） */
 @media (max-height: 559px) {
   .stream-mode #game.big-deck {
-    --yomi-min: min(136px, 27vh);
-  }
-  .stream-mode #game.big-deck .yomi > #replay {
-    min-height: 28px;
-    margin-top: 4px;
-    padding-block: 2px;
-  }
-  .stream-mode #game.big-deck .yomi-front {
-    padding-top: 6px;
+    --yomi-min: max(min(136px, 27vh), calc(136px + (100vh - 520px) * 0.6));
   }
 }
-/* 札が多い720px未満の高さの配信画面では、高さによらず同じ決まりで札の文の高さを残す（高さが増えて文が小さくなる段差を作らない）。
-   ・知らせが出ているときは見出し（読み札）を外す（音声のクレジットと知らせが重なっても文を2行以上見せる）
-   ・札の下の余白は、残り秒数の合図の1行ぶん（下端の帯を含む）だけを札の初めからとっておき、合図が出ても文の大きさを変えない。
-     続きの下向きの印もこの余白の左に置く
+/* 札が多い配信画面で、札の文がCSSの大きさのままでは入らないとき（fitPrompt が squeezed を付ける）は、
+   画面の大きさによらず同じ決まりで札を詰めて文の高さを残す（高さや横長の度合いで文が小さくなる段差を作らない）。
+   ・見出し（読み札）を外す（音声のクレジットと知らせが重なっても文を2行以上見せる）
+   ・札の下の余白は、残り秒数の合図の1行ぶん（下端の帯を含む。続きの下向きの印と帯の高さより狭くはしない）だけを
+     札の初めからとっておき、合図が出ても文の大きさを変えない。続きの下向きの印もこの余白の左に置く
    ・文の上下のあきと、音声のクレジットの行の間を詰める */
-@media (max-height: 719px) {
-  .stream-mode #game.big-deck #prompt-text {
-    margin-block: 0.15em;
-  }
-  .stream-mode #game.big-deck:has(#game-message:not(:empty)) .yomi-front > #prompt-label {
-    display: none;
-  }
-  .stream-mode #game.big-deck .yomi-front {
-    padding-bottom: max(24px, calc(clamp(16px, 1.3vw, 24px) * 1.2 + 4px));
-  }
-  .stream-mode #game.big-deck .card-timeout {
-    padding-bottom: 4px;
-  }
-  .stream-mode #game.big-deck #prompt-credit {
-    line-height: 1.3;
-  }
+.stream-mode #game.big-deck .yomi-front.squeezed {
+  padding-bottom: max(
+    calc(clamp(4px, calc(var(--u) * 0.4), 8px) + 20px),
+    calc(clamp(16px, calc(var(--u) * 1.3), 24px) * 1.2 + 4px)
+  );
 }
-/* 1000x562〜1280x719では、読み札の欄の最低の高さを画面の高さにつれて増やし、知らせが出たときに高い画面ほど文が小さくなることがないようにする */
-@media (min-height: 560px) and (max-height: 719px) {
-  .stream-mode #game.big-deck {
-    --yomi-min: min(200px, 34vh);
-  }
+.stream-mode #game.big-deck .squeezed > #prompt-text {
+  margin-block: 0.15em;
 }
-/* さらに低いとき（900x500など）は、知らせがなくても見出し（読み札）を外し、順位表の上を詰めて、文の入る高さを残す */
-@media (max-height: 519px) {
-  .stream-mode #game.big-deck .players {
-    margin-top: 4px;
-  }
-  .stream-mode #game.big-deck .yomi-front > #prompt-label {
-    display: none;
-  }
+.stream-mode #game.big-deck .squeezed > #prompt-label {
+  display: none;
+}
+.stream-mode #game.big-deck .squeezed > .card-timeout {
+  padding-bottom: 4px;
+}
+.stream-mode #game.big-deck .squeezed > #prompt-credit {
+  line-height: 1.3;
 }
 /* 960px未満の2列は、札が高さで大きさの決まる幅なので、左の列を少し広げて名前の幅をとる */
 @media (max-width: 959px) {
