@@ -1070,6 +1070,47 @@ try {
     smallBots.push(r.webSocket);
   }
   await small.locator('#players .player').nth(2).waitFor();
+  // 札が少ない配信画面の順位表：名前の欄は900pxで3文字、1280pxで6文字、1920pxで9文字ぶん以上（主催者と参加者の画面）
+  const viewer = await page();
+  await viewer.goto(`${base}/?room=${smallRoom.id}&view=stream`);
+  await viewer.locator('#player-name').fill('さんかしゃのなまえ');
+  await viewer.locator('#join-room').click();
+  await viewer.locator('#players .player').nth(3).waitFor();
+  await small.locator('#players .player').nth(3).waitFor();
+  const nameRoom = (p) =>
+    p.evaluate(() =>
+      Math.min(
+        ...[...document.querySelectorAll('#players .player')].map((row) => {
+          const cell = row.querySelector('.player-name').getBoundingClientRect().width;
+          return cell / parseFloat(getComputedStyle(row.querySelector('.pname')).fontSize);
+        }),
+      ),
+    );
+  for (const [width, height, ems] of [
+    [900, 600, 3],
+    [1280, 720, 6],
+    [1920, 1080, 9],
+  ])
+    for (const p of [small, viewer]) {
+      await p.setViewportSize({ width, height });
+      if (!(await p.evaluate(() => document.body.classList.contains('stream-mode'))))
+        await p.locator('#stream-toggle').click();
+      await p.waitForTimeout(200);
+      const room = await nameRoom(p);
+      assert.ok(room >= ems, `${width}x${height} ${room.toFixed(2)}em`);
+      // 主催者の名前（6文字）は1280px以上なら省略されない
+      if (width >= 1280)
+        assert.equal(
+          await p.evaluate(() => {
+            const n = document.querySelector('#players .crown').closest('.pname');
+            return n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1;
+          }),
+          true,
+        );
+    }
+  await viewer.close();
+  await small.setViewportSize({ width: 1280, height: 720 });
+  await small.waitForTimeout(200);
   await small.locator('#start-game').click();
   await small.locator('#yomi-flip:not(.is-back)').waitFor();
   await small.locator('#players .kick').first().click();
@@ -1117,6 +1158,7 @@ try {
     [800, 360],
     [844, 390],
     [932, 430],
+    [960, 360],
   ]) {
     await small.setViewportSize({ width, height });
     await small.waitForTimeout(200);
