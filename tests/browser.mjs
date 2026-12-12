@@ -1346,6 +1346,44 @@ try {
       `${width}x${height} ${JSON.stringify({ shown, state })}`,
     );
   }
+  const rowsInside = () =>
+    big.evaluate(() => {
+      const list = document.getElementById('players'),
+        box = list.getBoundingClientRect();
+      return {
+        n: list.children.length,
+        inside: [...list.children].every((e) => {
+          const r = e.getBoundingClientRect();
+          return r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.bottom <= innerHeight;
+        }),
+        replay: getComputedStyle(document.getElementById('replay')).visibility,
+        snug: document.getElementById('game').classList.contains('snug'),
+      };
+    });
+  // 端数で1px余るだけの高さ（1280x520）では「もう一度聞く」を隠さず、余りを順位表の上の余白で吸収して全員の行を枠の中に見せる
+  let edge;
+  for (let i = 0; i < 4; i++) {
+    await big.locator('#yomi-flip:not(.is-back)').waitFor();
+    await setReading(said45);
+    await resizeTo(1280, 520);
+    edge = await rowsInside();
+    if ((await readingState()).len > 40) break;
+  }
+  assert.deepEqual(edge, { n: 12, inside: true, replay: 'visible', snug: false }, '1280x520');
+  // マウスで「もう一度聞く」を押して焦点が残ったあとに知らせが出ても、隠して全員の行を見せる
+  await note('');
+  await resizeTo(1280, 500);
+  await big.locator('#replay').click();
+  await note(longNote);
+  let clicked;
+  for (let i = 0; i < 4; i++) {
+    await big.waitForTimeout(300);
+    clicked = await rowsInside();
+    if (clicked.inside) break;
+    await big.locator('#yomi-flip:not(.is-back)').waitFor();
+    await setReading(said45);
+  }
+  assert.deepEqual(clicked, { n: 12, inside: true, replay: 'hidden', snug: true }, 'mouse focus');
   // 高さに余裕があれば「もう一度聞く」は隠さない
   await resizeTo(1280, 720);
   assert.equal(

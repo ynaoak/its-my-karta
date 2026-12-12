@@ -1877,8 +1877,17 @@ function fitPlayers() {
   // 順位表をその場所まで上へ広げる（隠したボタンは押せない。配信をやめる（Esc）と戻る）。読み札の欄の大きさは変えないので、
   // 文の大きさは隠す前と同じまま（高さが1px変わって隠すかどうかが変わっても、文が急に大きく・小さくならない）
   const replay = $('replay');
-  // （キーボードで「もう一度聞く」を選んでいる間は隠さない）
-  if (replay.hidden || document.activeElement === replay || fits()) return;
+  if (replay.hidden || fits()) return;
+  // 端数で1〜3pxほど足りないだけなら、隠さずに順位表の上の余白を削って収める（空きを35pxも残して隠さない）
+  const short = Math.max(list.scrollHeight - list.clientHeight - 1, over());
+  if (short > 0 && short <= 3) {
+    const mt = parseFloat(getComputedStyle(list).marginTop);
+    list.style.marginTop = mt - Math.ceil(short) + 'px';
+    if (fits()) return;
+    list.style.marginTop = '';
+  }
+  // （キーボードで「もう一度聞く」を選んでいる間は隠さない。マウスで押しただけの焦点は数えない）
+  if (replay.matches(':focus-visible')) return;
   const shift = list.getBoundingClientRect().top - replay.getBoundingClientRect().top,
     rest = list.offsetHeight;
   if (shift <= 0) return;
@@ -1887,6 +1896,8 @@ function fitPlayers() {
   list.style.minHeight = rest + shift + 'px';
 }
 addEventListener('resize', fitPlayers);
+// マウスで押したあとの焦点が外れたら、隠すかどうかをはかり直す
+$('replay').addEventListener('blur', () => fitPlayers());
 // 期限の知らせや文言の行が出るなどして順位表の枠の高さが変わったときも、次の描画の前にはかり直す
 let playersFrame = 0;
 new ResizeObserver(() => {
