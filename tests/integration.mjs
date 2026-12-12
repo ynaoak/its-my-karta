@@ -128,6 +128,54 @@ try {
   assert.equal(rangeMissing.status, 404);
   await rangeMissing.arrayBuffer();
   ok();
+  {
+    // R2 operation counts (fixture-only hook): a ranged GET is one get() and no head().
+    const r2 = async (q) => (await mf.dispatchFetch('https://karta.test/__media?' + q)).json();
+    const counted = async (path, headers, next) => {
+      await r2('reset=1&next=' + (next ?? 'none'));
+      const res = await api(path, { headers, user: null });
+      const body = Buffer.from(await res.arrayBuffer());
+      const { head, get } = await r2('');
+      await r2('next=none');
+      return { res, body, head, get };
+    };
+    const missing = audio.replace(/[a-f0-9]{64}$/, '0'.repeat(64));
+    const one = await counted(audio, { Range: 'bytes=0-' });
+    assert.deepEqual([one.res.status, one.get, one.head], [206, 1, 0]);
+    const oneOut = await counted(audio, { Range: 'bytes=100-' });
+    assert.deepEqual([oneOut.res.status, oneOut.get, oneOut.head], [416, 1, 0]);
+    const plain = await counted(audio, {});
+    assert.deepEqual([plain.res.status, plain.get, plain.head], [200, 1, 0]);
+    // get() returns null for a ranged request: head() decides 404, 416 or the whole file.
+    const nullOut = await counted(audio, { Range: 'bytes=100-' }, 'null');
+    assert.equal(nullOut.res.status, 416);
+    assert.equal(nullOut.res.headers.get('Content-Range'), 'bytes */100');
+    assert.deepEqual([nullOut.get, nullOut.head], [1, 1]);
+    const nullIn = await counted(audio, { Range: 'bytes=0-19' }, 'null');
+    assert.equal(nullIn.res.status, 200);
+    assert.equal(nullIn.body.length, 100);
+    assert.deepEqual([nullIn.get, nullIn.head], [2, 1]);
+    const nullMissing = await counted(missing, { Range: 'bytes=0-1' }, 'null');
+    assert.deepEqual([nullMissing.res.status, nullMissing.head], [404, 1]);
+    // get() throws for a ranged request: never a 500.
+    const throwIn = await counted(audio, { Range: 'bytes=0-19' }, 'throw');
+    assert.equal(throwIn.res.status, 200);
+    assert.equal(throwIn.body.length, 100);
+    assert.deepEqual([throwIn.get, throwIn.head], [2, 1]);
+    const throwOut = await counted(audio, { Range: 'bytes=500-' }, 'throw');
+    assert.equal(throwOut.res.status, 416);
+    assert.equal(throwOut.res.headers.get('Content-Range'), 'bytes */100');
+    assert.deepEqual([throwOut.get, throwOut.head], [1, 1]);
+    const throwMissing = await counted(missing, { Range: 'bytes=0-1' }, 'throw');
+    assert.deepEqual([throwMissing.res.status, throwMissing.head], [404, 1]);
+    // HEAD requests use head() only.
+    await r2('reset=1');
+    const h = await api(audio, { method: 'HEAD', user: null });
+    await h.arrayBuffer();
+    const hs = await r2('');
+    assert.deepEqual([h.status, hs.get, hs.head], [200, 0, 1]);
+  }
+  ok();
   const cards = [
     { kana: 'あ', text: 'あさのひかり', image, audio, credit: '録音テスト' },
     { kana: 'い', text: 'いちご', image },

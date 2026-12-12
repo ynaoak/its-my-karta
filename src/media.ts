@@ -92,6 +92,7 @@ export async function serve(req: Request, env: Env, key: string) {
       const m2 = await env.MEDIA.head(key);
       assert(m2, 'ファイルがありません', 404);
       if (unsatisfiable(m2.size)) return unsatisfied(m2.size);
+      headers0.delete('Range');
       obj = await env.MEDIA.get(key, { onlyIf: headers0 });
     }
   } catch (e) {

@@ -1,6 +1,46 @@
 import app, { KarutaRoom as Base } from '../src/worker.ts';
 import { IDLE_MS, MAX_LIVE_PLAY_MS } from '../src/room.ts';
-export default app;
+// Test-only: counts MEDIA (R2) calls and can make the next get() return null or throw.
+const mediaStats = { head: 0, get: 0 };
+let mediaNext = null;
+function countedMedia(bucket) {
+  return new Proxy(bucket, {
+    get(target, prop) {
+      if (prop === 'head')
+        return (...a) => {
+          mediaStats.head++;
+          return target.head(...a);
+        };
+      if (prop === 'get')
+        return async (...a) => {
+          mediaStats.get++;
+          const mode = mediaNext;
+          mediaNext = null;
+          if (mode === 'null') return null;
+          if (mode === 'throw') throw new Error('fixture: get failed');
+          return target.get(...a);
+        };
+      const v = target[prop];
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  });
+}
+export default {
+  fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    if (url.pathname === '/__media') {
+      const next = url.searchParams.get('next');
+      if (url.searchParams.has('reset')) {
+        mediaStats.head = 0;
+        mediaStats.get = 0;
+      }
+      if (next) mediaNext = next === 'none' ? null : next;
+      return Response.json({ ...mediaStats, next: mediaNext });
+    }
+    return app.fetch(req, { ...env, MEDIA: countedMedia(env.MEDIA) }, ctx);
+  },
+  scheduled: app.scheduled?.bind(app),
+};
 export class KarutaRoom extends Base {
   async fetch(req) {
     const path = new URL(req.url).pathname;
