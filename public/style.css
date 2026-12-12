@@ -2858,47 +2858,72 @@ body:not(.stream-mode) #game.ended .players {
     font-size: 16px;
   }
 }
-/* スマホを横にしたとき（高さ480px以下）は、読み札を1行ほどに詰め、札の高さも画面の半分ほどにして、
-   貼りついた読み札の下に札が1列以上見えるようにする */
-@media (max-width: 750px) and (max-height: 480px) {
-  .in-game .yomi {
+/* スマホを横にしたとき（高さ480px以下・幅950px以下）は、読み札を上に貼りつけて1〜2行に詰め、
+   札の高さも画面の半分ほどにして、読み札の下に札が1列以上見えるようにする。
+   長い読み札は文の部分だけを送れるようにし、音声のクレジットと次の札への合図は文と重ねない */
+@media (max-width: 950px) and (max-height: 480px) {
+  body:not(.stream-mode).in-game .yomi {
+    position: sticky;
+    top: 0;
+    z-index: 5;
     display: flex;
     align-items: center;
     gap: 8px;
     margin: 6px 0;
+    background: var(--paper);
   }
-  .in-game .yomi-flip {
+  body:not(.stream-mode).in-game .yomi-flip {
     flex: 1;
     min-width: 0;
   }
-  .in-game .yomi-front {
-    max-height: 26vh;
+  body:not(.stream-mode).in-game .yomi-front {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    max-height: 32vh;
     padding: 6px 10px 22px;
+    overflow: hidden;
   }
-  .in-game .yomi-front > span,
-  .in-game #prompt-credit {
+  body:not(.stream-mode).in-game .yomi-front:has(#prompt-text.len-l) {
+    max-height: 50vh;
+  }
+  body:not(.stream-mode).in-game .yomi-front > span {
     display: none;
   }
-  .in-game #prompt-text {
+  body:not(.stream-mode).in-game #prompt-text {
+    flex: 0 1 auto;
+    min-height: 0;
     margin: 0;
+    overflow-y: auto;
     font-size: 17px;
     line-height: 1.4;
   }
-  .in-game .yomi-back {
+  body:not(.stream-mode).in-game #prompt-credit {
+    flex: none;
+    margin: 2px 0 0;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 10px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body:not(.stream-mode).in-game .yomi-back {
     flex-direction: row;
     padding: 6px 10px;
   }
-  .in-game .yomi-mark {
+  body:not(.stream-mode).in-game .yomi-mark {
     width: 32px;
     height: 32px;
     border-width: 2px;
     font-size: 18px;
   }
-  .in-game .yomi > #replay {
+  body:not(.stream-mode).in-game .yomi > #replay {
     flex: none;
+    min-height: 36px;
     margin: 0;
   }
-  .in-game .card-timeout {
+  body:not(.stream-mode).in-game .card-timeout {
     padding-bottom: 4px;
     font-size: 12px;
   }

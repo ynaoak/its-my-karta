@@ -1017,10 +1017,23 @@ try {
   for (const b of longBots) b.ws.close();
   checks++;
   // 主催者と同じ通信環境の人を退出させたときの知らせは、札や配信画面に重ならない行に出て、8秒で消える
+  // 横向きの確認も兼ねて、200字の読み札と音声のクレジットをつけた札にする
+  const wav = Buffer.alloc(100);
+  wav.write('RIFF');
+  wav.write('WAVE', 8);
+  const audio = (await (await api('/api/upload/audio', { method: 'POST', raw: wav })).json()).url;
   const smallRoom = await (
     await api('/api/rooms', {
       method: 'POST',
-      data: { cards: bigCards.slice(0, 10), rules: { mode: 'all', memorizeSeconds: 0 } },
+      data: {
+        cards: bigCards.slice(0, 10).map((c) => ({
+          ...c,
+          text: c.text.padEnd(200, 'ながいよみふだ'),
+          audio,
+          credit: 'VOICEVOX:ずんだもん',
+        })),
+        rules: { mode: 'all', memorizeSeconds: 0 },
+      },
     })
   ).json();
   const small = await page();
@@ -1033,7 +1046,8 @@ try {
   await small.locator('#start-game').waitFor({ state: 'visible' });
   if (!(await small.evaluate(() => document.body.classList.contains('stream-mode'))))
     await small.locator('#stream-toggle').click();
-  const smallBots = [];
+  const smallBots = [],
+    otherStates = [];
   for (const ip of ['127.0.0.1', '198.51.100.7']) {
     const j = await (
       await api(`/api/rooms/${smallRoom.id}/join`, {
@@ -1048,6 +1062,11 @@ try {
       { headers: { Upgrade: 'websocket' } },
     );
     r.webSocket.accept();
+    if (ip !== '127.0.0.1')
+      r.webSocket.addEventListener('message', (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === 'state') otherStates.push(m);
+      });
     smallBots.push(r.webSocket);
   }
   await small.locator('#players .player').nth(2).waitFor();
@@ -1068,15 +1087,36 @@ try {
     }),
     ['', false],
   );
+  // すぐ次の札に進んでも（ほかの人が札をとっても）、知らせは8秒たつまで残る
+  const noteAt = Date.now(),
+    cur = otherStates.at(-1);
+  smallBots[1].send(
+    JSON.stringify({
+      type: 'tap',
+      round: cur.round,
+      card: cur.board.find((c) => cur.prompt.text.startsWith(c.kana)).id,
+    }),
+  );
+  await small.waitForFunction(
+    (r) => document.querySelector('#board button.taken, #board button.took') && r,
+    cur.round,
+  );
+  await small.waitForTimeout(3500);
+  assert.match(await small.locator('#game-message').innerText(), /通信環境/);
   await small.waitForFunction(() => !document.getElementById('game-message').textContent, null, {
     timeout: 10000,
   });
-  // スマホを横にしたとき：貼りついた読み札の下に、札が1列まるごと見える
+  assert.ok(Date.now() - noteAt >= 7000, String(Date.now() - noteAt));
+  // スマホを横にしたとき：貼りついた読み札の下に札が1列まるごと見え、もう一度聞くボタンも見える。
+  // 200字の読み札も全文が読め（入らなければ文の欄を送れる）、次の札への合図の欄と重ならない。音声のクレジットも出す
   await small.locator('#stream-toggle').click();
   await small.waitForFunction(() => !document.body.classList.contains('stream-mode'));
   for (const [width, height] of [
     [740, 360],
     [568, 320],
+    [800, 360],
+    [844, 390],
+    [932, 430],
   ]) {
     await small.setViewportSize({ width, height });
     await small.waitForTimeout(200);
@@ -1093,6 +1133,34 @@ try {
     assert.ok(
       row.top >= row.yomiBottom - 1 && row.bottom <= row.vh + 1,
       `${width}x${height} ${JSON.stringify(row)}`,
+    );
+    const card = await small.evaluate(() => {
+      const front = document.querySelector('.yomi-front'),
+        f = front.getBoundingClientRect(),
+        text = document.getElementById('prompt-text'),
+        t = text.getBoundingClientRect(),
+        credit = document.getElementById('prompt-credit'),
+        c = credit.getBoundingClientRect(),
+        replay = document.getElementById('replay').getBoundingClientRect(),
+        cueTop = f.bottom - parseFloat(getComputedStyle(front).paddingBottom);
+      return {
+        replay: replay.top >= 0 && replay.bottom <= innerHeight,
+        credit: [credit.textContent, c.height > 0 && c.bottom <= cueTop + 1],
+        creditFont: parseFloat(getComputedStyle(credit).fontSize),
+        readable: text.scrollHeight <= text.clientHeight + 1 || text.tabIndex === 0,
+        clearOfCue: t.bottom <= cueTop + 1,
+      };
+    });
+    assert.deepEqual(
+      { ...card, creditFont: card.creditFont >= 10 },
+      {
+        replay: true,
+        credit: ['VOICEVOX:ずんだもん', true],
+        creditFont: true,
+        readable: true,
+        clearOfCue: true,
+      },
+      `${width}x${height}`,
     );
   }
   for (const ws of smallBots) if (ws.readyState === 1) ws.close();

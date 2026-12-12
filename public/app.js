@@ -26,6 +26,12 @@ let socket = null,
   voices = [];
 let noticeTimer = null,
   hostNoteTimer = 0;
+// 対戦欄の文言の行に書く（主催者あての知らせを上書きしたら、その知らせの扱いをやめる）
+function gameMessage(message) {
+  clearTimeout(hostNoteTimer);
+  $('game-message').dataset.note = '';
+  $('game-message').textContent = message;
+}
 function hostNote(message) {
   clearTimeout(hostNoteTimer);
   const el = $('game-message');
@@ -757,7 +763,7 @@ const RECONNECTING = '接続が切れました。つなぎ直しています…'
 const KICKED = '主催者によって退出になりました';
 function showReconnecting() {
   const message = RECONNECTING;
-  $('game-message').textContent = message;
+  gameMessage(message);
   if ($('game').hidden) notice(message, true);
 }
 function scheduleReconnect(id) {
@@ -776,7 +782,7 @@ async function reconnectNow() {
   try {
     await resumeRoom(id);
   } catch (e) {
-    $('game-message').textContent = e.message;
+    gameMessage(e.message);
     error(e);
   } finally {
     resuming = false;
@@ -820,8 +826,7 @@ function dropSocket(ws) {
   if (savedResume(roomId)) scheduleReconnect(roomId);
   else {
     setConnectionState('closed');
-    $('game-message').textContent =
-      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
+    gameMessage('接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。');
   }
 }
 // Ping now and drop the socket if nothing comes back within TAP_REPLY_MS.
@@ -890,7 +895,7 @@ async function resumeRoom(id) {
     forgetResume(id);
     reconnectRoom = null;
     setConnectionState('closed');
-    $('game-message').textContent = '';
+    gameMessage('');
     throw new Error(b.error || '再接続できません。もう一度参加してください');
   } else scheduleReconnect(id);
   return false;
@@ -962,7 +967,7 @@ function connectRoom(id, b) {
     setConnectionState('open');
     reconnectDelay = 1000;
     reconnectRoom = null;
-    if ($('game-message').textContent === RECONNECTING) $('game-message').textContent = '';
+    if ($('game-message').textContent === RECONNECTING) gameMessage('');
     if ($('notice-text').textContent === RECONNECTING) notice('');
   };
   ws.onmessage = (e) => {
@@ -982,8 +987,8 @@ function connectRoom(id, b) {
       hostNote(b.message);
     } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
-      $('game-message').textContent = '';
-      requestAnimationFrame(() => ($('game-message').textContent = b.message));
+      gameMessage('');
+      requestAnimationFrame(() => gameMessage(b.message));
       if (b.type === 'miss' && tapped && !still())
         tapped.animate(
           [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
@@ -1003,8 +1008,7 @@ function connectRoom(id, b) {
     }
     if (e.code === 4000) {
       setConnectionState('closed');
-      $('game-message').textContent =
-        '別の画面でこの対戦に入り直したため、この画面の接続を切りました。';
+      gameMessage('別の画面でこの対戦に入り直したため、この画面の接続を切りました。');
       return;
     }
     if (savedResume(id)) {
@@ -1012,8 +1016,7 @@ function connectRoom(id, b) {
       return;
     }
     setConnectionState('closed');
-    $('game-message').textContent =
-      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
+    gameMessage('接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。');
   };
   ws.onerror = () => socket === ws && notice('対戦に接続できません。期限や接続を確認してください');
   showGameView(id);
@@ -1580,21 +1583,30 @@ function fitPrompt() {
   const text = $('prompt-text'),
     box = text.closest('.yomi-front');
   text.style.fontSize = '';
-  if (!box.clientHeight) return;
+  // スマホを横にしたときは文の部分だけが送れる枠になる。12pxでも入らなければ送れるようにし、キーボードでも届くようにする
+  const scrollable = () => {
+    if (text.scrollHeight > text.clientHeight + 1) text.tabIndex = 0;
+    else text.removeAttribute('tabindex');
+  };
+  if (!box.clientHeight) return scrollable();
   const fits = (px) => {
     text.style.fontSize = px + 'px';
-    return box.scrollHeight <= box.clientHeight + 1;
+    return box.scrollHeight <= box.clientHeight + 1 && text.scrollHeight <= text.clientHeight + 1;
   };
   // CSS の大きさが上限。入らなければ、12pxから上限の間で入るいちばん大きい大きさを二分探索で探す
   let hi = parseFloat(getComputedStyle(text).fontSize),
     lo = 12;
-  if (fits(hi)) return void (text.style.fontSize = '');
+  if (fits(hi)) {
+    text.style.fontSize = '';
+    return scrollable();
+  }
   while (hi - lo > 0.5) {
     const mid = (lo + hi) / 2;
     if (fits(mid)) lo = mid;
     else hi = mid;
   }
   text.style.fontSize = lo + 'px';
+  scrollable();
 }
 new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
 // スマホでは読み札が上に貼りつくので、キーボードで移った札がその下に隠れないよう高さぶん空ける
@@ -2094,7 +2106,8 @@ function renderGame(b) {
   // 読み札が変わったらお手つきの印はすぐ外す（得点の並べ替えを待たない）
   syncLocks(b);
   if (fresh) {
-    if (lastRound !== b.round) setText('game-message', '');
+    // 主催者あての知らせは、8秒か場面が変わるまで残す
+    if (lastRound !== b.round && !$('game-message').dataset.note) setText('game-message', '');
     lastRound = b.round;
     stopSound();
     if (b.prompt) {
