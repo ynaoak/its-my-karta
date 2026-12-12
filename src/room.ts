@@ -96,7 +96,7 @@ export const KICKED_CODE = 4003;
 const KICKED_MESSAGE = '主催者によって退出になりました';
 /** For someone else on a removed player's network: not "you were removed". */
 const NETWORK_BANNED_MESSAGE =
-  'この通信環境からはこの対戦に参加できません。主催者に確認してください';
+  'この通信環境からはこの対戦に参加できません。主催者に新しい対戦を作ってもらってください';
 /** To the host, when the removed player was on the host's own network. */
 const HOST_NETWORK_GUEST_MESSAGE =
   '主催者と同じ通信環境の人なので、通信環境では止められません。同じ人がまた入ってくることがあります';

@@ -24,7 +24,18 @@ let socket = null,
   clockSkew = 0,
   libraryCursor = null,
   voices = [];
-let noticeTimer = null;
+let noticeTimer = null,
+  hostNoteTimer = 0;
+function hostNote(message) {
+  clearTimeout(hostNoteTimer);
+  const el = $('game-message');
+  el.textContent = message;
+  el.dataset.note = message ? '1' : '';
+  if (message)
+    hostNoteTimer = setTimeout(() => {
+      if (el.dataset.note && el.textContent === message) hostNote('');
+    }, 8000);
+}
 function notice(message, sticky = false) {
   clearTimeout(noticeTimer);
   $('notice-text').textContent = message || '';
@@ -966,8 +977,9 @@ function connectRoom(id, b) {
       }
       renderGame(b);
     } else if (b.type === 'notice') {
-      // 主催者あて：退出させた人を通信環境では止められなかったときの知らせ
-      notice(b.message, true);
+      // 主催者あて：退出させた人を通信環境では止められなかったときの知らせ。
+      // 札や配信画面に重ならないよう対戦欄の文言の行に出し、8秒か場面が変わったら消す
+      hostNote(b.message);
     } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
       $('game-message').textContent = '';
@@ -1589,7 +1601,9 @@ new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
 new ResizeObserver(() => {
   const yomi = $('yomi-flip').closest('.yomi');
   document.documentElement.style.scrollPaddingTop =
-    getComputedStyle(yomi).position === 'sticky' ? yomi.offsetHeight + 8 + 'px' : '';
+    getComputedStyle(yomi).position === 'sticky' && yomi.offsetHeight
+      ? yomi.offsetHeight + 8 + 'px'
+      : '';
 }).observe($('yomi-flip').closest('.yomi'));
 function flipYomi(back, instant) {
   const flip = $('yomi-flip');
@@ -1625,7 +1639,14 @@ function renderPlayers(b) {
     name.className = 'player-name';
     const text = document.createElement('span');
     text.className = 'pname';
-    text.textContent = `${p.host ? '♛ ' : ''}${p.name}`;
+    text.textContent = p.name;
+    // 主催者の印。2列で狭いときは見た目だけ外す（読み上げには残す）
+    if (p.host) {
+      const crown = document.createElement('span');
+      crown.className = 'crown';
+      crown.textContent = '♛ ';
+      text.prepend(crown);
+    }
     name.append(text);
     // 切断の印は名前の省略に巻き込まれないよう、別の縮まない印にする
     if (!p.connected) {
@@ -1970,6 +1991,7 @@ function renderResults(b) {
 function renderGame(b) {
   const first = !game || seenTake === undefined,
     before = first ? null : game.phase;
+  if (before && before !== b.phase && $('game-message').dataset.note) hostNote('');
   liveNow = '';
   game = b;
   clockSkew = b.serverNow - Date.now();

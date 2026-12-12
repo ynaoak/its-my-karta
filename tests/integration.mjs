@@ -952,7 +952,8 @@ try {
   // restricted (no new seats; seated players stay and can resume); a second kick there bans it.
   // The kicked person's own later seats and never-connected seats shield nothing. IPv6 bans and
   // join limits use the /64 prefix.
-  const NETWORK = 'この通信環境からはこの対戦に参加できません。主催者に確認してください';
+  const NETWORK =
+    'この通信環境からはこの対戦に参加できません。主催者に新しい対戦を作ってもらってください';
   const KICKED = '主催者によって退出になりました';
   const banRoom = async (hostIp = '203.0.113.200') => {
     const r = await room();

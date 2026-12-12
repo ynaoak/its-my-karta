@@ -2051,6 +2051,41 @@ body.stream-mode {
   .stream-mode #game.big-deck .players.two-col .kick {
     grid-column: 3;
   }
+  /* 名前の幅を残すため、主催者の印は見た目だけ外し、お手つき・切断の印は色の帯の上に重ねる */
+  .stream-mode #game.big-deck .players.two-col .crown {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .stream-mode #game.big-deck .players.two-col .player:has(.lock-mark, .offline-mark) {
+    border-left-width: 16px;
+  }
+  .stream-mode #game.big-deck .players.two-col :is(.lock-mark, .offline-mark) {
+    position: absolute;
+    top: 50%;
+    left: -15px;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--paper);
+    font-size: 9px;
+    line-height: 1;
+    transform: translateY(-50%);
+  }
+  .stream-mode
+    #game.big-deck
+    .players.two-col
+    :is(.lock-mark, .offline-mark)
+    .material-symbols-outlined {
+    font-size: 12px;
+  }
+  .stream-mode:not(.icons-ready) #game.big-deck .players.two-col .lock-mark::before {
+    content: '手' / '';
+  }
 }
 .stream-mode #game {
   position: fixed;
@@ -2821,5 +2856,61 @@ body:not(.stream-mode) #game.ended .players {
     height: 24px;
     border-width: 1px;
     font-size: 16px;
+  }
+}
+/* スマホを横にしたとき（高さ480px以下）は、読み札を1行ほどに詰め、札の高さも画面の半分ほどにして、
+   貼りついた読み札の下に札が1列以上見えるようにする */
+@media (max-width: 750px) and (max-height: 480px) {
+  .in-game .yomi {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+  }
+  .in-game .yomi-flip {
+    flex: 1;
+    min-width: 0;
+  }
+  .in-game .yomi-front {
+    max-height: 26vh;
+    padding: 6px 10px 22px;
+  }
+  .in-game .yomi-front > span,
+  .in-game #prompt-credit {
+    display: none;
+  }
+  .in-game #prompt-text {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.4;
+  }
+  .in-game .yomi-back {
+    flex-direction: row;
+    padding: 6px 10px;
+  }
+  .in-game .yomi-mark {
+    width: 32px;
+    height: 32px;
+    border-width: 2px;
+    font-size: 18px;
+  }
+  .in-game .yomi > #replay {
+    flex: none;
+    margin: 0;
+  }
+  .in-game .card-timeout {
+    padding-bottom: 4px;
+    font-size: 12px;
+  }
+  body:not(.stream-mode) #game .board,
+  body:not(.stream-mode) #game.many-cards .board {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 27vh), 1fr));
+    gap: 8px;
+  }
+}
+/* 960px未満の2列は、札が高さで大きさの決まる幅なので、左の列を少し広げて名前の幅をとる */
+@media (max-width: 959px) {
+  .stream-mode #game.big-deck:has(.players.two-col) {
+    grid-template-columns: minmax(0, 28fr) minmax(0, 72fr);
   }
 }

@@ -917,15 +917,19 @@ try {
   alive.at(-1).ws.close();
   await big.locator('#players .lock-mark').waitFor();
   await big.locator('#players .offline-mark').waitFor();
+  // 2列の900pxでは印を色の帯に重ね、主催者の印は見た目だけ外して、名前を3文字（36px）以上見せる
   assert.deepEqual(
     await big.evaluate(() =>
       [...document.querySelectorAll('#players :is(.lock-mark, .offline-mark)')].map((m) => {
         const r = m.getBoundingClientRect(),
           row = m.closest('.player'),
+          name = row.querySelector('.pname'),
           score = row.querySelector('.score').getBoundingClientRect();
         return [
-          r.width > 0 && r.width <= 30 && r.right <= score.left + 0.5,
-          row.querySelector('.pname').clientWidth >= 20,
+          r.width > 0 &&
+            r.right <= score.left + 0.5 &&
+            r.right <= name.getBoundingClientRect().left + 0.5,
+          name.scrollWidth <= name.clientWidth + 1 || name.clientWidth >= 36,
         ];
       }),
     ),
@@ -933,6 +937,18 @@ try {
       [true, true],
       [true, true],
     ],
+  );
+  assert.deepEqual(
+    await big.evaluate(() => {
+      const crown = document.querySelector('#players .crown'),
+        name = crown.closest('.pname');
+      return [
+        crown.getBoundingClientRect().width <= 1,
+        name.textContent.startsWith('♛'),
+        name.clientWidth >= 36,
+      ];
+    }),
+    [true, true, true],
   );
   // 通常画面でも札が多いときは列を増やし、札の欄がおよそ1画面に収まる
   await big.setViewportSize({ width: 1280, height: 720 });
@@ -1000,6 +1016,87 @@ try {
   assert.ok(long.len === 70 && long.font >= 18 && long.fits, JSON.stringify(long));
   for (const b of longBots) b.ws.close();
   checks++;
+  // 主催者と同じ通信環境の人を退出させたときの知らせは、札や配信画面に重ならない行に出て、8秒で消える
+  const smallRoom = await (
+    await api('/api/rooms', {
+      method: 'POST',
+      data: { cards: bigCards.slice(0, 10), rules: { mode: 'all', memorizeSeconds: 0 } },
+    })
+  ).json();
+  const small = await page();
+  await small.setViewportSize({ width: 1280, height: 720 });
+  await small.goto(`${base}/?room=${smallRoom.id}&view=stream`);
+  await small.locator('#login').click();
+  await small.getByText('テスト利用者', { exact: true }).waitFor();
+  await small.locator('#player-name').fill('はいしんしゃ');
+  await small.locator('#join-room').click();
+  await small.locator('#start-game').waitFor({ state: 'visible' });
+  if (!(await small.evaluate(() => document.body.classList.contains('stream-mode'))))
+    await small.locator('#stream-toggle').click();
+  const smallBots = [];
+  for (const ip of ['127.0.0.1', '198.51.100.7']) {
+    const j = await (
+      await api(`/api/rooms/${smallRoom.id}/join`, {
+        method: 'POST',
+        data: { name: 'おなじWiFi' },
+        user: null,
+        headers: { 'CF-Connecting-IP': ip },
+      })
+    ).json();
+    const r = await mf.dispatchFetch(
+      `https://karta.test/api/rooms/${smallRoom.id}/ws?ticket=${j.ticket}`,
+      { headers: { Upgrade: 'websocket' } },
+    );
+    r.webSocket.accept();
+    smallBots.push(r.webSocket);
+  }
+  await small.locator('#players .player').nth(2).waitFor();
+  await small.locator('#start-game').click();
+  await small.locator('#yomi-flip:not(.is-back)').waitFor();
+  await small.locator('#players .kick').first().click();
+  await small.locator('#game-message').filter({ hasText: '通信環境' }).waitFor();
+  assert.deepEqual(
+    await small.evaluate(() => {
+      const m = document.getElementById('game-message').getBoundingClientRect();
+      return [
+        document.getElementById('notice-text').textContent,
+        [...document.querySelectorAll('#board button')].some((b) => {
+          const q = b.getBoundingClientRect();
+          return q.left < m.right && m.left < q.right && q.top < m.bottom && m.top < q.bottom;
+        }),
+      ];
+    }),
+    ['', false],
+  );
+  await small.waitForFunction(() => !document.getElementById('game-message').textContent, null, {
+    timeout: 10000,
+  });
+  // スマホを横にしたとき：貼りついた読み札の下に、札が1列まるごと見える
+  await small.locator('#stream-toggle').click();
+  await small.waitForFunction(() => !document.body.classList.contains('stream-mode'));
+  for (const [width, height] of [
+    [740, 360],
+    [568, 320],
+  ]) {
+    await small.setViewportSize({ width, height });
+    await small.waitForTimeout(200);
+    await small
+      .locator('#board button')
+      .first()
+      .evaluate((b) => b.scrollIntoView({ block: 'start' }));
+    await small.waitForTimeout(200);
+    const row = await small.evaluate(() => {
+      const y = document.querySelector('.yomi').getBoundingClientRect(),
+        c = document.querySelector('#board button').getBoundingClientRect();
+      return { yomiBottom: y.bottom, top: c.top, bottom: c.bottom, vh: innerHeight };
+    });
+    assert.ok(
+      row.top >= row.yomiBottom - 1 && row.bottom <= row.vh + 1,
+      `${width}x${height} ${JSON.stringify(row)}`,
+    );
+  }
+  for (const ws of smallBots) if (ws.readyState === 1) ws.close();
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -1009,7 +1106,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();
