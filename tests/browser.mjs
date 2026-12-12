@@ -797,14 +797,23 @@ try {
       return { fits: inside(box), all, reach: all || (scrolls && reach), n: rows.length };
     });
   // 順位表は枠に収まるまで「ふつう→詰める→2列」と段階を上げる。どの人数でも全員の行が枠と画面の中にあり、
-  // 退出ボタンは24px四方以上
+  // 退出ボタンは24px四方以上で、どの2つも重ならない（2列で詰めても上下の行のボタンが食い込まない）
   const kicksBig = () =>
-    big.evaluate(() =>
-      [...document.querySelectorAll('#players .kick')].every((k) => {
-        const r = k.getBoundingClientRect();
-        return r.width >= 23.5 && r.height >= 23.5;
-      }),
-    );
+    big.evaluate(() => {
+      const rects = [...document.querySelectorAll('#players .kick')].map((k) =>
+        k.getBoundingClientRect(),
+      );
+      const apart = rects.every((a, i) =>
+        rects
+          .slice(i + 1)
+          .every(
+            (b) =>
+              Math.min(a.right, b.right) - Math.max(a.left, b.left) <= 0.01 ||
+              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) <= 0.01,
+          ),
+      );
+      return apart && rects.every((r) => r.width >= 23.5 && r.height >= 23.5);
+    });
   const bothSizes = async (n) => {
     for (const [width, height] of [
       [900, 600],
@@ -898,6 +907,139 @@ try {
     JSON.stringify(missed540),
   );
   assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 12 });
+  assert.equal(await kicksBig(), true, 'kicks at 960x540 with a message');
+  // 低い画面（900x500）で札が多く12人でも、文言の行があるとき順位表の全員の行が枠の中に見え、退出ボタンは重ならない。
+  // お手つきの知らせは1行に省いてよいが、期限・主催者あての知らせ・接続の知らせは省かずに全文を見せる
+  const msgShown = () =>
+    big.evaluate(() => {
+      const m = document.getElementById('game-message'),
+        r = m.getBoundingClientRect(),
+        cs = getComputedStyle(m);
+      return {
+        wide: m.scrollWidth <= m.clientWidth,
+        tall: m.scrollHeight <= m.clientHeight + 1,
+        clamp: cs.webkitLineClamp === 'none' && cs.textOverflow !== 'ellipsis',
+        inView: r.top >= 0 && r.bottom <= innerHeight + 1,
+      };
+    });
+  const note = (text) =>
+    big.evaluate((t) => {
+      const m = document.getElementById('game-message');
+      m.classList.remove('brief');
+      m.textContent = t;
+    }, text);
+  for (const [width, height] of [
+    [900, 500],
+    [960, 540],
+  ]) {
+    await big.setViewportSize({ width, height });
+    await big.waitForTimeout(250);
+    assert.deepEqual(
+      { ...(await rowsReachable()), kicks: await kicksBig() },
+      { fits: true, all: true, reach: true, n: 12, kicks: true },
+      `miss message at ${width}x${height}`,
+    );
+    for (const text of [
+      '招待URLの期限まであと2分です。期限になると対戦が終わります',
+      '主催者と同じ通信環境の人なので、退出させても同じ端末から再参加できます。必要なら招待URLを作り直してください',
+      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。',
+    ]) {
+      await note(text);
+      await big.waitForTimeout(250);
+      assert.deepEqual(
+        { ...(await rowsReachable()), kicks: await kicksBig(), msg: await msgShown() },
+        {
+          fits: true,
+          all: true,
+          reach: true,
+          n: 12,
+          kicks: true,
+          msg: { wide: true, tall: true, clamp: true, inView: true },
+        },
+        `${text.slice(0, 8)} at ${width}x${height}`,
+      );
+    }
+  }
+  await note('');
+  // 12pxでも入らないほど長い読み札は、文の部分だけを送れる枠にし、キーボードで届くようにして、
+  // 下端のぼかしと下向きの印で続きがあると見せる。最後まで送ると印は消え、次の札では元に戻る
+  await big.evaluate(() => {
+    document.getElementById('prompt-text').textContent = 'ながいよみふだ '.repeat(24) + 'おしまい';
+  });
+  await big.setViewportSize({ width: 960, height: 540 });
+  await big.waitForTimeout(100);
+  await big.setViewportSize({ width: 900, height: 500 });
+  await big.waitForTimeout(300);
+  const promptScroll = () =>
+    big.evaluate(() => {
+      const text = document.getElementById('prompt-text'),
+        cue = document.getElementById('prompt-more'),
+        box = document.querySelector('.yomi-front').getBoundingClientRect(),
+        t = text.getBoundingClientRect(),
+        c = cue?.getBoundingClientRect();
+      return {
+        tab: text.getAttribute('tabindex'),
+        scrolls:
+          getComputedStyle(text).overflowY === 'auto' && text.scrollHeight > text.clientHeight,
+        font: parseFloat(getComputedStyle(text).fontSize),
+        fade: text.classList.contains('more') && getComputedStyle(text).maskImage !== 'none',
+        cue:
+          !!cue &&
+          !cue.hidden &&
+          getComputedStyle(cue).display !== 'none' &&
+          c.width >= 16 &&
+          c.top >= t.bottom - 1 &&
+          c.bottom <= box.bottom + 1 &&
+          c.left >= box.left &&
+          c.right <= box.right,
+        icon: cue ? !cue.innerText.includes('expand_more') : null,
+      };
+    });
+  assert.deepEqual(await promptScroll(), {
+    tab: '0',
+    scrolls: true,
+    font: 12,
+    fade: true,
+    cue: true,
+    icon: true,
+  });
+  await big.locator('#prompt-text').evaluate((e) => (e.scrollTop = e.scrollHeight));
+  await big.waitForTimeout(100);
+  assert.deepEqual(
+    await big.evaluate(() => [
+      document.getElementById('prompt-text').classList.contains('more'),
+      document.getElementById('prompt-more').hidden,
+    ]),
+    [false, true],
+  );
+  {
+    const now = bigBots[1].states.at(-1);
+    bigBots[1].ws.send(
+      JSON.stringify({
+        type: 'tap',
+        round: now.round,
+        card: now.board.find((c) => now.prompt.text.startsWith(c.kana)).id,
+      }),
+    );
+  }
+  await big.waitForFunction(
+    () => !document.getElementById('prompt-text').textContent.includes('おしまい'),
+  );
+  await big.locator('#yomi-flip:not(.is-back)').waitFor();
+  await big.waitForTimeout(300);
+  assert.deepEqual(
+    await big.evaluate(() => {
+      const text = document.getElementById('prompt-text'),
+        cue = document.getElementById('prompt-more');
+      return [
+        text.getAttribute('tabindex'),
+        text.scrollTop,
+        text.classList.contains('more'),
+        cue.hidden,
+      ];
+    }),
+    [null, 0, false, true],
+  );
   await big.setViewportSize({ width: 1280, height: 720 });
   await big.waitForTimeout(200);
   // 退出ボタンにフォーカスがあるまま順位表が描き直されても、同じ人のボタンに残る
@@ -912,7 +1054,11 @@ try {
       card: now.board.find((c) => now.prompt.text.startsWith(c.kana)).id,
     }),
   );
-  await big.locator('#players .score').filter({ hasText: '1枚' }).waitFor();
+  await big.waitForFunction(
+    () =>
+      [...document.querySelectorAll('#players .score')].filter((e) => e.textContent === '1枚')
+        .length === 2,
+  );
   assert.equal(
     await big.evaluate(() =>
       document.activeElement.classList.contains('kick')

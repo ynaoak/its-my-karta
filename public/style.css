@@ -2058,9 +2058,13 @@ body.stream-mode {
 .stream-mode #game .players.two-col[data-count].hosting .player {
   grid-template-columns: auto minmax(0, 1fr) auto 24px;
 }
-/* 2列でも入らないときは、行の間と上下の余白を詰める（退出ボタンが行からはみ出さない1pxは残す） */
+/* 2列でも入らないときは、行の間と上下の余白を詰める。
+   主催者の画面では、上下の行の退出ボタン（24px四方）が重ならないよう、行の間隔を24px以上に保つ */
 .stream-mode #game .players.two-col.tight[data-count] {
   row-gap: 1px;
+}
+.stream-mode #game .players.two-col.tight[data-count].hosting {
+  row-gap: 2px;
 }
 .stream-mode #game .players.two-col.tight[data-count] .player {
   padding-top: 1px;
@@ -2849,6 +2853,44 @@ body:not(.stream-mode) #game.ended .players {
 .lock-note {
   word-break: auto-phrase;
 }
+/* 読み札の文が送れる枠のときの続きの合図：下端のぼかしと、文のすぐ下（札の下の余白）の真ん中の下向きの印。
+   文には重ねず、右下に出る残り秒数の合図とも重ならない */
+#prompt-text.more {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.4em), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 1.4em), transparent);
+}
+#prompt-more {
+  position: absolute;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0;
+  line-height: 1;
+  pointer-events: none;
+}
+#prompt-more[hidden] {
+  display: none;
+}
+#prompt-more .material-symbols-outlined {
+  display: none;
+  font-size: 20px;
+}
+.icons-ready #prompt-more .material-symbols-outlined {
+  display: inline-block;
+}
+/* アイコンのフォントが読めるまでは、アイコン名の文字ではなく ▼ を見せる */
+body:not(.icons-ready) #prompt-more::before {
+  content: '▼' / '';
+  font-size: 10px;
+}
 /* 合図の文字が読み札の文と重ならないよう、下に余白を取っておく */
 .in-game .yomi-front {
   padding-bottom: 30px;
@@ -2995,13 +3037,44 @@ body:not(.stream-mode) #game.ended .players {
     gap: 8px;
   }
 }
-/* 札が多い1100px未満の配信画面では、文言（お手つき・期限の知らせ）を1行にして読み札の高さを残す。
-   はみ出す分は「…」で省くが、文字は要素に残るので読み上げでは全文が読まれる */
+/* 札が多い1100px未満の配信画面では、文言の行を小さめの字にして読み札の高さを残す。
+   お手つきの知らせ（順位表の印でも分かる）だけは1行にして、はみ出す分を「…」で省く（読み上げでは全文が読まれる）。
+   期限・接続・主催者あての知らせは省かずに折り返し、その分の高さは順位表を詰めてあける */
 @media (max-width: 1099px) {
   .stream-mode #game.big-deck #game-message {
+    margin-top: 4px;
+    font-size: clamp(12px, 1.25vw, 14px);
+    line-height: 1.35;
+    word-break: auto-phrase;
+  }
+  .stream-mode #game.big-deck #game-message.brief {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+}
+/* 札が多く高さの低い配信画面（960x540・900x500など）では、読み札の欄の最低の高さを下げて、
+   折り返した知らせが出ても順位表の全員を入れる。「もう一度聞く」を小さくして、札の文の高さは残す */
+@media (max-height: 559px) {
+  .stream-mode #game.big-deck {
+    --yomi-min: min(136px, 27vh);
+  }
+  .stream-mode #game.big-deck .yomi > #replay {
+    min-height: 28px;
+    margin-top: 4px;
+    padding-block: 2px;
+  }
+}
+/* さらに低いとき（900x500など）は、見出し（読み札）を外し余白を詰めて、文の入る高さを残す */
+@media (max-height: 519px) {
+  .stream-mode #game.big-deck .players {
+    margin-top: 4px;
+  }
+  .stream-mode #game.big-deck .yomi-front {
+    padding-top: 6px;
+  }
+  .stream-mode #game.big-deck .yomi-front > #prompt-label {
+    display: none;
   }
 }
 /* 960px未満の2列は、札が高さで大きさの決まる幅なので、左の列を少し広げて名前の幅をとる */

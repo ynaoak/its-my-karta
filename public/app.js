@@ -27,15 +27,19 @@ let socket = null,
 let noticeTimer = null,
   hostNoteTimer = 0,
   expiryNote = '';
-// 対戦欄の文言の行に書く（主催者あての知らせを上書きしたら、その知らせの扱いをやめる）
-function gameMessage(message) {
+// 対戦欄の文言の行に書く（主催者あての知らせを上書きしたら、その知らせの扱いをやめる）。
+// brief はお手つきのような、ほかの印（順位表の印）でも分かる短い知らせ。狭い配信画面ではこれだけ1行に省く
+function gameMessage(message, brief = false) {
   clearTimeout(hostNoteTimer);
-  $('game-message').dataset.note = '';
-  $('game-message').textContent = message;
+  const el = $('game-message');
+  el.dataset.note = '';
+  el.classList.toggle('brief', brief);
+  el.textContent = message;
 }
 function hostNote(message) {
   clearTimeout(hostNoteTimer);
   const el = $('game-message');
+  el.classList.remove('brief');
   el.textContent = message;
   el.dataset.note = message ? '1' : '';
   if (message)
@@ -989,7 +993,7 @@ function connectRoom(id, b) {
     } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
       gameMessage('');
-      requestAnimationFrame(() => gameMessage(b.message));
+      requestAnimationFrame(() => gameMessage(b.message, b.type === 'miss'));
       if (b.type === 'miss' && tapped && !still())
         tapped.animate(
           [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
@@ -1508,7 +1512,7 @@ function icons() {
   link.id = 'icon-font';
   link.rel = 'stylesheet';
   link.href =
-    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,person_remove,wifi_off&display=block';
+    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,expand_more,person_remove,wifi_off&display=block';
   link.onload = () =>
     document.fonts
       .load('48px "Material Symbols Outlined"', 'emoji_events')
@@ -1588,6 +1592,7 @@ function fitPrompt() {
   const scrollable = () => {
     if (text.scrollHeight > text.clientHeight + 1) text.tabIndex = 0;
     else text.removeAttribute('tabindex');
+    promptCue();
   };
   if (!box.clientHeight) return scrollable();
   const fits = (px) => {
@@ -1609,6 +1614,31 @@ function fitPrompt() {
   text.style.fontSize = lo + 'px';
   scrollable();
 }
+// 文が送れる枠になったときは、下端をぼかして下向きの印を出し、続きがあると分かるようにする（最後まで送ると消す）
+function promptCue() {
+  const text = $('prompt-text'),
+    box = text.closest('.yomi-front'),
+    scrolls = text.hasAttribute('tabindex'),
+    more = scrolls && text.scrollTop + text.clientHeight < text.scrollHeight - 1;
+  let cue = $('prompt-more');
+  if (!cue && scrolls) {
+    cue = document.createElement('span');
+    cue.id = 'prompt-more';
+    cue.className = 'prompt-more';
+    cue.setAttribute('aria-hidden', 'true');
+    const icon = document.createElement('span');
+    icon.className = 'material-symbols-outlined';
+    icon.textContent = 'expand_more';
+    cue.append(icon);
+    box.append(cue);
+    icons();
+  }
+  text.classList.toggle('more', more);
+  if (!cue) return;
+  cue.hidden = !more;
+  if (more) cue.style.top = text.offsetTop + text.offsetHeight + 'px';
+}
+$('prompt-text').addEventListener('scroll', promptCue, { passive: true });
 // 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
 const promptObserver = new ResizeObserver(() => fitPrompt());
 promptObserver.observe($('yomi-flip'));
@@ -2049,6 +2079,8 @@ function renderGame(b) {
   const fresh = lastRound !== b.round || !b.prompt;
   if (fresh && b.prompt) flipYomi(true, true);
   setText('prompt-label', t[2]);
+  // 次の札では、前の札で送った位置を戻す
+  if ($('prompt-text').textContent !== t[3]) $('prompt-text').scrollTop = 0;
   setText('prompt-text', t[3]);
   const len = t[3].length;
   $('prompt-text').className = len > 70 ? 'len-l' : len > 30 ? 'len-m' : '';
