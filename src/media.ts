@@ -1,4 +1,4 @@
-import { assert, readLimited, type Env } from './types';
+import { assert, HttpError, readLimited, type Env } from './types';
 export function sniff(b: Uint8Array, kind: string): string {
   const s = new TextDecoder('latin1').decode(b.subarray(0, 40));
   if (kind === 'image') {
@@ -51,16 +51,20 @@ export async function serve(req: Request, env: Env, key: string) {
     (start === undefined || end === undefined || end >= start);
   const headers0 = new Headers(req.headers);
   if (!valid) headers0.delete('Range');
-  // HEAD, and any request with a range: look at the size first (no body is opened), so an
-  // unsatisfiable range is answered here rather than relying on how R2's get() treats it.
-  const meta = req.method === 'HEAD' || valid ? await env.MEDIA.head(key) : null;
-  if (req.method === 'HEAD' || valid) assert(meta, 'ファイルがありません', 404);
-  // Starts at or past the end (or asks for the last 0 bytes): 416 with the real size.
-  if (valid && ((start ?? 0) >= meta!.size || (start === undefined && end === 0)))
-    return new Response(null, {
+  const unsatisfiable = (size: number) =>
+    valid && ((start ?? 0) >= size || (start === undefined && end === 0));
+  const unsatisfied = (size: number) =>
+    new Response(null, {
       status: 416,
-      headers: { ...BASE_HEADERS, 'Content-Range': `bytes */${meta!.size}` },
+      headers: { ...BASE_HEADERS, 'Content-Range': `bytes */${size}` },
     });
+  // HEAD reads the size with head() only. GET goes straight to get() (one R2 operation);
+  // head() is used only when get() cannot answer by itself.
+  const meta = req.method === 'HEAD' ? await env.MEDIA.head(key) : null;
+  if (req.method === 'HEAD') {
+    assert(meta, 'ファイルがありません', 404);
+    if (unsatisfiable(meta.size)) return unsatisfied(meta.size);
+  }
   const headers = new Headers(BASE_HEADERS);
   headers.set('Accept-Ranges', 'bytes');
   if (req.method === 'HEAD') {
@@ -80,12 +84,23 @@ export async function serve(req: Request, env: Env, key: string) {
     headers.set('Content-Length', String(last - offset + 1));
     return new Response(null, { status: 206, headers });
   }
-  let obj;
+  let obj: R2ObjectBody | R2Object | null;
   try {
     obj = await env.MEDIA.get(key, { range: headers0, onlyIf: headers0 });
+    if (!obj && valid) {
+      // Null for a ranged read: the object is missing, or the range is past its end.
+      const m2 = await env.MEDIA.head(key);
+      assert(m2, 'ファイルがありません', 404);
+      if (unsatisfiable(m2.size)) return unsatisfied(m2.size);
+      obj = await env.MEDIA.get(key, { onlyIf: headers0 });
+    }
   } catch (e) {
-    // A range R2 refuses must never become a 500: fall back to the whole file.
+    if (e instanceof HttpError) throw e;
+    // A range R2 refuses must never become a 500: use head() to pick 416, 404 or the whole file.
     console.error(e);
+    const m2 = await env.MEDIA.head(key);
+    assert(m2, 'ファイルがありません', 404);
+    if (unsatisfiable(m2.size)) return unsatisfied(m2.size);
     headers0.delete('Range');
     obj = await env.MEDIA.get(key, { onlyIf: headers0 });
   }
@@ -97,6 +112,11 @@ export async function serve(req: Request, env: Env, key: string) {
       status: req.headers.has('If-Match') || req.headers.has('If-Unmodified-Since') ? 412 : 304,
       headers,
     });
+  // Miniflare/R2 may hand back an object for an offset past the end: answer 416, drop the body.
+  if (unsatisfiable(obj.size)) {
+    await obj.body.cancel();
+    return unsatisfied(obj.size);
+  }
   let status = 200;
   if (valid && headers0.has('Range') && obj.range && 'offset' in obj.range) {
     const n = obj.range.length!;

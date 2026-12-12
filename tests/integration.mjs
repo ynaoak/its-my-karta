@@ -73,6 +73,11 @@ try {
     assert.equal(res.headers.get('Content-Range'), null);
     assert.equal((await res.arrayBuffer()).byteLength, 100);
   }
+  // Chrome <audio> always opens with `bytes=0-`: the whole file as a 206.
+  const open0 = await api(audio, { headers: { Range: 'bytes=0-' }, user: null });
+  assert.equal(open0.status, 206);
+  assert.equal(open0.headers.get('Content-Range'), 'bytes 0-99/100');
+  assert.equal((await open0.arrayBuffer()).byteLength, 100);
   const tail = await api(audio, { headers: { Range: 'bytes=90-500' }, user: null });
   assert.equal(tail.status, 206);
   assert.equal(tail.headers.get('Content-Range'), 'bytes 90-99/100');
