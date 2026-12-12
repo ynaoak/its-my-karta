@@ -1970,11 +1970,14 @@ body.stream-mode {
 /* 札が多いときは読み札と順位表を左の1列にまとめ、札の列を広くとる。
    順位表は高さの3分の1ほどまでにして、はみ出す分は順位表の中で送る（読み札の高さを先に確保する）。
    左の列の余白や小さな文字は、16:9より横長の画面（1920x720の窓など）では高さに合わせた大きさ（--u）にして、
-   横幅につれて大きくなった余白や知らせの文字で読み札の文の高さが削られないようにする（16:9以下の画面では1vwと同じ） */
+   横幅につれて大きくなった余白や知らせの文字で読み札の文の高さが削られないようにする（16:9以下の画面では1vwと同じ）。
+   順位表をいちばん詰めても入らないときは、fitPlayers が読み札の欄の最低の高さの一部（--yomi-give）を順位表に譲る */
 .stream-mode #game.big-deck {
   --u: min(1vw, 1.78vh);
   grid-template-columns: minmax(0, 24fr) minmax(0, 76fr);
-  grid-template-rows: auto auto auto minmax(var(--yomi-min), 1fr) fit-content(36%) auto;
+  grid-template-rows:
+    auto auto auto minmax(calc(var(--yomi-min) - var(--yomi-give, 0px)), 1fr)
+    fit-content(36%) auto;
   grid-template-areas:
     'ctrl ctrl'
     'invite invite'
@@ -2162,6 +2165,59 @@ body.stream-mode {
     content: '手' / '';
   }
 }
+/* 札が多い配信画面で2列で詰めても入らないとき（低く横長の窓で知らせが出たときなど）は、左の列が広ければ3列にする。
+   見ている人は順位表を送れないので、全員を画面に入れる。1100px未満の2列と同じく、席の番号を外し、
+   主催者の印は見た目だけ外し、お手つき・切断の印は色の帯の上に重ねて名前の幅をとる */
+.stream-mode #game .players.three-col[data-count] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows3, 4), auto);
+}
+.stream-mode #game .players.three-col[data-count] .chip {
+  display: none;
+}
+.stream-mode #game .players.three-col[data-count] .player {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.stream-mode #game .players.three-col[data-count].hosting .player {
+  grid-template-columns: minmax(0, 1fr) auto 24px;
+}
+.stream-mode #game .players.three-col[data-count] .kick {
+  grid-column: 3;
+}
+.stream-mode #game .players.three-col[data-count] .crown {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.stream-mode #game .players.three-col[data-count] .player:has(.lock-mark, .offline-mark) {
+  border-left-width: 16px;
+}
+.stream-mode #game .players.three-col[data-count] :is(.lock-mark, .offline-mark) {
+  position: absolute;
+  top: 50%;
+  left: -15px;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--paper);
+  font-size: 9px;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+.stream-mode
+  #game
+  .players.three-col[data-count]
+  :is(.lock-mark, .offline-mark)
+  .material-symbols-outlined {
+  font-size: 12px;
+}
+.stream-mode:not(.icons-ready) #game .players.three-col[data-count] .lock-mark::before {
+  content: '手' / '';
+}
 .stream-mode #game {
   position: fixed;
   inset: 0;
@@ -2224,6 +2280,23 @@ body.stream-mode {
   flex-wrap: wrap;
   gap: 4px 12px;
   margin: 0 0 clamp(8px, 0.8vw, 16px);
+}
+/* 札が多い配信画面では、残りの枚数を場面の名前（対戦中など）の行の右に置き、見出しの下に1行を足さない
+   （左の列が狭いと見出しの横に入らず、その1行ぶん読み札と順位表の高さが削られる） */
+.stream-mode #game.big-deck .game-head {
+  row-gap: 0;
+}
+.stream-mode #game.big-deck .game-head > div {
+  display: contents;
+}
+.stream-mode #game.big-deck .game-head #timer {
+  order: 1;
+  margin-left: auto;
+  padding-block: 2px;
+}
+.stream-mode #game.big-deck .game-head h2 {
+  order: 2;
+  flex-basis: 100%;
 }
 .stream-mode .game-head .eyebrow {
   font-size: clamp(12px, 0.9vw, 18px);
@@ -3029,10 +3102,10 @@ body:not(.icons-ready) #prompt-more::before {
     font-size: 16px;
   }
 }
-/* スマホを横にしたとき（高さ480px以下・幅1000px以下）は、読み札を上に貼りつけて1〜2行に詰め、
+/* スマホを横にしたとき（横長で、高さ480px以下・幅1000px以下）は、読み札を上に貼りつけて1〜2行に詰め、
    札の高さも画面の半分ほどにして、読み札の下に札が1列以上見えるようにする。
    長い読み札は文の部分だけを送れるようにし、音声のクレジットと次の札への合図は文と重ねない */
-@media (max-width: 1000px) and (max-height: 480px) {
+@media (max-width: 1000px) and (max-height: 480px) and (orientation: landscape) {
   body:not(.stream-mode).in-game .yomi {
     position: sticky;
     top: 0;
@@ -3130,7 +3203,8 @@ body:not(.icons-ready) #prompt-more::before {
 }
 /* 札が多い配信画面で、札の文がCSSの大きさのままでは入らないとき（fitPrompt が squeezed を付ける）は、
    画面の大きさによらず同じ決まりで札を詰めて文の高さを残す（高さや横長の度合いで文が小さくなる段差を作らない）。
-   ・見出し（読み札）を外す（音声のクレジットと知らせが重なっても文を2行以上見せる）
+   ・見出しを見た目だけ外す（音声のクレジットと知らせが重なっても文を2行以上見せる。読み上げには残す）。
+     対戦中の見出し（読み札）は、札ごとに出たり消えたりしないよう文の長さによらずいつも見た目だけ外す
    ・札の下の余白は、残り秒数の合図の1行ぶん（下端の帯を含む。続きの下向きの印と帯の高さより狭くはしない）だけを
      札の初めからとっておき、合図が出ても文の大きさを変えない。続きの下向きの印もこの余白の左に置く
    ・文の上下のあきと、音声のクレジットの行の間を詰める */
@@ -3143,8 +3217,14 @@ body:not(.icons-ready) #prompt-more::before {
 .stream-mode #game.big-deck .squeezed > #prompt-text {
   margin-block: 0.15em;
 }
-.stream-mode #game.big-deck .squeezed > #prompt-label {
-  display: none;
+.stream-mode #game.big-deck .squeezed > #prompt-label,
+.stream-mode #game.big-deck[data-phase='play'] #prompt-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .stream-mode #game.big-deck .squeezed > .card-timeout {
   padding-bottom: 4px;

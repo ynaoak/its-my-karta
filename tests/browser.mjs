@@ -946,18 +946,19 @@ try {
     ]) {
       await note(text);
       await big.waitForTimeout(250);
-      // 960x540で3行の知らせが出ても、見出しを外して下の余白を詰め、22字ほどの読み札を16px以上で見せる
+      // 960x540で3行の知らせが出ても、見出しを見た目だけ外して下の余白を詰め、22字ほどの読み札を16px以上で見せる
       if (width === 960) {
         const shown = await big.evaluate(() => {
           const t = document.getElementById('prompt-text');
           return {
             len: [...t.textContent].length,
             font: parseFloat(getComputedStyle(t).fontSize),
-            label: getComputedStyle(document.getElementById('prompt-label')).display,
+            // 見出しは見た目だけ外す（読み上げには残す）
+            label: document.getElementById('prompt-label').getBoundingClientRect().width <= 1,
           };
         });
         assert.ok(
-          shown.len >= 22 && shown.font >= 16 && shown.label === 'none',
+          shown.len >= 22 && shown.font >= 16 && shown.label,
           `${text.slice(0, 8)} ${JSON.stringify(shown)}`,
         );
       }
@@ -1193,12 +1194,14 @@ try {
   // 知らせが出て送れる枠（12px）になった長めの読み札も、知らせが消えれば送れる枠をやめて大きく戻る
   const said45 =
     'あさの ひかりが まどから さして きょうも げんきに はいしん かいし みんな おはよう ございます';
-  await big.setViewportSize({ width: 900, height: 500 });
+  // （45字ほどの読み札は、知らせが出ても900x500で12px以上のまま入るので、900x480の75字ほどの読み札で確かめる）
+  const said75 = said45 + ' きょうも よろしく おねがいします たのしもう';
+  await big.setViewportSize({ width: 900, height: 480 });
   await big.evaluate((t) => {
     const text = document.getElementById('prompt-text');
     text.textContent = t;
-    text.className = 'len-m';
-  }, said45);
+    text.className = 'len-l';
+  }, said75);
   await note(longNote);
   await big.waitForTimeout(300);
   const scrolled45 = await readingState();
@@ -1214,6 +1217,9 @@ try {
       cleared45.font >= 14,
     JSON.stringify({ scrolled45, counting45, cleared45 }),
   );
+  await big.evaluate((t) => {
+    document.getElementById('prompt-text').textContent = t;
+  }, said45);
   // 高さの境（520px・720px）の上下で、高い画面の文は低い画面より小さくしない（0.5pxまで）
   const setCredit = (t) =>
     big.evaluate((t) => {
@@ -1233,13 +1239,17 @@ try {
     await big.setViewportSize({ width, height });
     await big.waitForTimeout(300);
   };
-  for (const [width, low, high, noted] of [
+  // 22字ほどの読み札（音声のクレジットと3行の知らせつき）でも、順位表を詰めるかどうかが変わる520pxの境で小さくしない
+  const said22 = 'あかるたの よみふだ です たのしく あそぼう';
+  for (const [width, low, high, noted, reading] of [
     [900, 519, 520, false],
     [1280, 719, 720, false],
     [1280, 719, 720, true],
     [1920, 719, 720, false],
     [1920, 719, 720, true],
+    [900, 519, 520, true, said22],
   ]) {
+    if (reading) await setReading(reading);
     await setCredit(noted ? 'VOICEVOX:春日部つむぎ' : '');
     await note(noted ? longNote : '');
     await resizeTo(width, low);
@@ -1251,6 +1261,53 @@ try {
       `${width}x${low}/${high} note=${noted} ${JSON.stringify({ below, above })}`,
     );
   }
+  // 高さ540pxの900px・960pxの窓でも、音声のクレジットと3行の知らせが出ている22字ほどの読み札は19.5px以上で2行以上
+  for (const width of [900, 960]) {
+    await resizeTo(width, 540);
+    const state = await readingState();
+    assert.ok(
+      state.len >= 22 && state.font >= 19.5 && state.lines >= 2,
+      `${width}x540 ${JSON.stringify(state)}`,
+    );
+  }
+  // 低く横長の配信画面（1920x540 で3行の知らせ、1920x500）でも、順位表の12人全員が枠の中に見え（見ている人は送れない）、
+  // 退出ボタンは重ならない。読み札の文も14px以上
+  for (const [width, height, noted] of [
+    [1920, 540, true],
+    [1920, 500, false],
+  ]) {
+    await setCredit(noted ? 'VOICEVOX:春日部つむぎ' : '');
+    await note(noted ? longNote : '');
+    await resizeTo(width, height);
+    const state = await readingState();
+    assert.deepEqual(
+      { ...(await rowsReachable()), kicks: await kicksBig(), font: state.font >= 14 },
+      { fits: true, all: true, reach: true, n: 12, kicks: true, font: true },
+      `${width}x${height} note=${noted} ${JSON.stringify(state)}`,
+    );
+  }
+  // 対戦中の見出し（読み札）は、札の文の長さによらず見た目だけ外す（札ごとに出たり消えたりしない）。
+  // 読み上げには残る
+  await setCredit('');
+  await note('');
+  for (const reading of ['あさひが のぼる うみの まち', 'あさひが のぼる うみの まちで あそぼう']) {
+    await setReading(reading);
+    await resizeTo(1280, 720);
+    assert.deepEqual(
+      await big.evaluate(() => {
+        const label = document.getElementById('prompt-label'),
+          r = label.getBoundingClientRect();
+        return [
+          label.textContent,
+          getComputedStyle(label).display !== 'none' && !label.closest('[aria-hidden="true"]'),
+          r.width <= 1 && r.height <= 1,
+        ];
+      }),
+      ['読み札', true, true],
+      reading,
+    );
+  }
+  await setReading(said45);
   // 横長で低い配信画面（1920x720）でも、音声のクレジットと3行の知らせが出ていて文が2行以上見え、
   // 続きの下向きの印はクレジットにも文にも重ならない
   const boxes = () =>
@@ -1326,6 +1383,15 @@ try {
         !overlaps(g.cue, g.credit),
       `360x560 ${JSON.stringify({ state, text, g })}`,
     );
+  }
+  // 細く低い縦の画面（320x454）で100字ほどの読み札が送れる枠になっても、続きの下向きの印は残り秒数の合図に重ならない
+  await setReading('ながいよみふだ '.repeat(13).slice(0, 100));
+  await resizeTo(320, 454);
+  await big.evaluate(() => document.getElementById('board').scrollIntoView({ block: 'center' }));
+  await big.waitForTimeout(200);
+  {
+    const g = await boxes();
+    assert.ok(g.countdown && !overlaps(g.cue, g.countdown), `320x454 ${JSON.stringify(g)}`);
   }
   await big.evaluate(() => {
     const box = document.getElementById('card-timeout');

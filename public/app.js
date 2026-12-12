@@ -1620,7 +1620,7 @@ function fitPrompt() {
     text.style.fontSize = '';
     return scrollable();
   }
-  while (hi - lo > 0.5) {
+  while (hi - lo > 0.2) {
     const mid = (lo + hi) / 2;
     if (fits(mid)) lo = mid;
     else hi = mid;
@@ -1671,9 +1671,21 @@ function promptCue() {
     room = pad - bar - size,
     credit = $('prompt-credit');
   let top = box.clientHeight - pad + Math.max(room / 2, 0);
-  if (credit.textContent) top = Math.max(top, credit.offsetTop + credit.offsetHeight);
+  // クレジットの下端は端数まで測る（offsetTop などの整数に丸めると、1px未満だけ重なることがある）
+  if (credit.textContent)
+    top = Math.max(
+      top,
+      credit.getBoundingClientRect().bottom - box.getBoundingClientRect().top - box.clientTop,
+    );
   cue.style.top = top + 'px';
   cue.style.left = text.offsetLeft + text.clientLeft + 'px';
+  // 細い画面では残り秒数の合図が左まで届くことがある。重なるときは印を出さない（下端のぼかしで続きが分かる）
+  const timeout = $('card-timeout');
+  if (timeout.hidden) return;
+  const a = cue.getBoundingClientRect(),
+    b = $('card-timeout-text').getBoundingClientRect();
+  cue.hidden =
+    b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 $('prompt-text').addEventListener('scroll', promptCue, { passive: true });
 // 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
@@ -1709,6 +1721,7 @@ function renderPlayers(b) {
   if (sig === playersSig) return;
   playersSig = sig;
   $('players').style.setProperty('--rows', Math.ceil(b.players.length / 2));
+  $('players').style.setProperty('--rows3', Math.ceil(b.players.length / 3));
   // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
   $('players').classList.toggle('hosting', host && b.phase !== 'ended');
   // 作り直しの前に、退出ボタンにあったフォーカスの行を覚えておく
@@ -1785,15 +1798,79 @@ function renderPlayers(b) {
 function fitPlayers() {
   const list = $('players'),
     n = list.children.length,
-    measure = document.body.classList.contains('stream-mode') && !$('game').hidden;
+    measure = document.body.classList.contains('stream-mode') && !$('game').hidden,
+    big = measure && $('game').classList.contains('big-deck');
   const steps = measure ? ['', 'line', 'many', 'tight', 'two', 'two tight'] : [n > 8 ? 'many' : ''];
-  for (const step of steps) {
+  // 札が多い配信画面で2列で詰めても入らないときは、左の列が広ければ3列にして全員を見せる（見ている人は送れない）
+  if (big) steps.push('three tight');
+  const apply = (step) => {
     list.dataset.count = step && step !== 'line' ? 'many' : '';
     list.classList.toggle('one-line', step === 'line');
     list.classList.toggle('tight', step.endsWith('tight'));
-    list.classList.toggle('two-col', step.startsWith('two'));
-    if (!measure || list.scrollHeight <= list.clientHeight + 1) break;
+    list.classList.toggle('two-col', /^(two|three)/.test(step));
+    list.classList.toggle('three-col', step.startsWith('three'));
+  };
+  const fits = () => list.scrollHeight <= list.clientHeight + 1,
+    game = $('game'),
+    text = $('prompt-text');
+  list.style.minHeight = '';
+  game.style.removeProperty('--yomi-give');
+  let at = 0,
+    room = 0;
+  for (; at < steps.length; at++) {
+    // 3列は1列が110px以上とれるときだけ（名前が読めなくなるほど細くしない）
+    if (steps[at].startsWith('three') && list.clientWidth < 330) {
+      at--;
+      break;
+    }
+    apply(steps[at]);
+    if (!measure || fits()) break;
+    room = list.clientHeight;
   }
+  at = Math.min(at, steps.length - 1);
+  if (!big) return;
+  // 3列にしたときは、2列のときの順位表の高さのままにして、読み札の欄は広げない。
+  // 広げると、2列で入る高さに変わったところで読み札の文が急に小さくなる段差ができる
+  if (steps[at].startsWith('three')) list.style.minHeight = room + 'px';
+  // いちばん詰めても入らないときは、読み札の文が14px以上で2行以上（または全文）見える間だけ、
+  // 読み札の欄の最低の高さを順位表に譲る（見ている人は順位表を送れない）。譲る量は文が14pxになるところまでにして、
+  // 高さが変わっても文の大きさが急に変わらないようにする
+  if (!fits()) {
+    const need = Math.ceil(list.scrollHeight - list.clientHeight),
+      give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
+      ok = () => {
+        const cs = getComputedStyle(text),
+          lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+        return (
+          parseFloat(cs.fontSize) >= 14 &&
+          (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
+        );
+      };
+    let lo = 0,
+      hi = need;
+    if ((give(hi), ok())) return;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if ((give(mid), ok())) lo = mid;
+      else hi = mid;
+    }
+    if (lo) return give(lo);
+    game.style.removeProperty('--yomi-give');
+    return fitPrompt();
+  }
+  // 札が多い配信画面では、行の上下の余白だけを詰めた段階（詰める・2列で詰める）のほうが読み札の文を大きくできるなら、
+  // そちらにする。入るかどうかだけで決めると、高さが1px増えて詰めない段階が入ったとたんに、読み札の欄が
+  // 最低の高さまで縮んで文が急に小さくなる段差ができる。文がCSSの大きさのまま入っているときは詰めても
+  // 大きくならないので測らない。名前の折り返しや列の数は、札ごとに変わらないよう文の大きさでは変えない
+  const tighter = { many: 'tight', two: 'two tight' }[steps[at]];
+  if (!tighter) return;
+  const font = () => (fitPrompt(), parseFloat(getComputedStyle(text).fontSize)),
+    roomy = font();
+  if (!text.closest('.yomi-front').classList.contains('squeezed')) return;
+  apply(tighter);
+  if (fits() && font() > roomy + 0.3) return;
+  apply(steps[at]);
+  fitPrompt();
 }
 addEventListener('resize', fitPlayers);
 // 期限の知らせや文言の行が出るなどして順位表の枠の高さが変わったときも、次の描画の前にはかり直す
@@ -2116,6 +2193,8 @@ function renderGame(b) {
   const fresh = lastRound !== b.round || !b.prompt;
   if (fresh && b.prompt) flipYomi(true, true);
   setText('prompt-label', t[2]);
+  // 配信画面で札が多いときは、対戦中の見出し（読み札）を見た目だけ外す（場面は上の見出しで分かる）
+  $('game').dataset.phase = b.phase;
   // 次の札では、前の札で送った位置を戻す
   if ($('prompt-text').textContent !== t[3]) $('prompt-text').scrollTop = 0;
   setText('prompt-text', t[3]);
@@ -2249,19 +2328,27 @@ function cardCue(b) {
   const at = b.phase === 'play' && b.prompt ? b.cardTimeoutAt || 0 : 0;
   if (at === cueAt) return;
   cueAt = at;
-  $('card-timeout').hidden = true;
+  if (!$('card-timeout').hidden) {
+    $('card-timeout').hidden = true;
+    promptCue();
+  }
   tickCue();
 }
 function tickCue() {
   const box = $('card-timeout'),
     left = cueAt - (Date.now() + clockSkew);
   if (!cueAt || left <= 0 || left > 5000) {
-    box.hidden = true;
+    // 合図と重なって隠した続きの下向きの印を戻す
+    if (!box.hidden) {
+      box.hidden = true;
+      promptCue();
+    }
     return;
   }
   setText('card-timeout-text', `あと${Math.ceil(left / 1000)}秒で次の札へ`);
   if (!box.hidden) return;
   box.hidden = false;
+  promptCue();
   // 読み上げは札ごとに1回だけ（毎秒は読まない）
   const live = $('take-live'),
     say = `あと${Math.ceil(left / 1000)}秒で次の札へ`;
