@@ -946,6 +946,21 @@ try {
     ]) {
       await note(text);
       await big.waitForTimeout(250);
+      // 960x540で3行の知らせが出ても、見出しを外して下の余白を詰め、22字ほどの読み札を16px以上で見せる
+      if (width === 960) {
+        const shown = await big.evaluate(() => {
+          const t = document.getElementById('prompt-text');
+          return {
+            len: [...t.textContent].length,
+            font: parseFloat(getComputedStyle(t).fontSize),
+            label: getComputedStyle(document.getElementById('prompt-label')).display,
+          };
+        });
+        assert.ok(
+          shown.len >= 22 && shown.font >= 16 && shown.label === 'none',
+          `${text.slice(0, 8)} ${JSON.stringify(shown)}`,
+        );
+      }
       assert.deepEqual(
         { ...(await rowsReachable()), kicks: await kicksBig(), msg: await msgShown() },
         {
@@ -963,8 +978,10 @@ try {
   await note('');
   // 12pxでも入らないほど長い読み札は、文の部分だけを送れる枠にし、キーボードで届くようにして、
   // 下端のぼかしと下向きの印で続きがあると見せる。最後まで送ると印は消え、次の札では元に戻る
+  // 音声のクレジットがあっても、下向きの印はクレジットにも残り秒数の合図にも重ならない
   await big.evaluate(() => {
     document.getElementById('prompt-text').textContent = 'ながいよみふだ '.repeat(24) + 'おしまい';
+    document.getElementById('prompt-credit').textContent = 'VOICEVOX:春日部つむぎ';
   });
   await big.setViewportSize({ width: 960, height: 540 });
   await big.waitForTimeout(100);
@@ -976,33 +993,91 @@ try {
         cue = document.getElementById('prompt-more'),
         box = document.querySelector('.yomi-front').getBoundingClientRect(),
         t = text.getBoundingClientRect(),
-        c = cue?.getBoundingClientRect();
+        c = cue?.getBoundingClientRect(),
+        apart = (a, b) =>
+          !a.width ||
+          !a.height ||
+          a.right <= b.left ||
+          b.right <= a.left ||
+          a.bottom <= b.top ||
+          b.bottom <= a.top,
+        timeout = document.getElementById('card-timeout');
+      timeout.hidden = false;
+      const tr = document.getElementById('card-timeout-text').getBoundingClientRect();
+      timeout.hidden = true;
       return {
         tab: text.getAttribute('tabindex'),
         scrolls:
           getComputedStyle(text).overflowY === 'auto' && text.scrollHeight > text.clientHeight,
         font: parseFloat(getComputedStyle(text).fontSize),
-        fade: text.classList.contains('more') && getComputedStyle(text).maskImage !== 'none',
+        // ぼかしは文の欄のマスクではなく、上に重ねたグラデーション（フォーカスの枠を消さない）
+        fade:
+          text.classList.contains('more') &&
+          getComputedStyle(text).maskImage === 'none' &&
+          getComputedStyle(text.parentElement, '::after').backgroundImage.includes('gradient'),
         cue:
           !!cue &&
           !cue.hidden &&
           getComputedStyle(cue).display !== 'none' &&
           c.width >= 16 &&
-          c.top >= t.bottom - 1 &&
+          c.top >= t.bottom + 6 &&
           c.bottom <= box.bottom + 1 &&
           c.left >= box.left &&
           c.right <= box.right,
+        clear: !!cue && apart(c, document.getElementById('prompt-credit').getBoundingClientRect()),
+        clearOfTimeout: !!cue && apart(c, tr),
         icon: cue ? !cue.innerText.includes('expand_more') : null,
       };
     });
-  assert.deepEqual(await promptScroll(), {
-    tab: '0',
-    scrolls: true,
-    font: 12,
-    fade: true,
-    cue: true,
-    icon: true,
-  });
+  for (const [width, height] of [
+    [960, 540],
+    [900, 500],
+  ]) {
+    await big.setViewportSize({ width, height });
+    await big.waitForTimeout(300);
+    assert.deepEqual(
+      await promptScroll(),
+      {
+        tab: '0',
+        scrolls: true,
+        font: 12,
+        fade: true,
+        cue: true,
+        clear: true,
+        clearOfTimeout: true,
+        icon: true,
+      },
+      `${width}x${height}`,
+    );
+  }
+  // キーボードで送れる文の欄に移ると、フォーカスの枠が見える（ぼかしで消えない）
+  const outlineArea = () =>
+    big.evaluate(() => {
+      const t = document.getElementById('prompt-text').getBoundingClientRect();
+      return { x: t.left - 6, y: t.bottom + 1, width: 40, height: 6 };
+    });
+  const unfocused = await big.screenshot({ clip: await outlineArea() });
+  await big.locator('#players').focus();
+  for (let i = 0; i < 40; i++) {
+    await big.keyboard.press('Tab');
+    if (await big.evaluate(() => document.activeElement?.id === 'prompt-text')) break;
+  }
+  assert.deepEqual(
+    await big.evaluate(() => {
+      const t = document.getElementById('prompt-text'),
+        cs = getComputedStyle(t);
+      return [
+        document.activeElement === t && t.matches(':focus-visible'),
+        cs.maskImage,
+        cs.outlineStyle,
+        parseFloat(cs.outlineWidth) > 0,
+      ];
+    }),
+    [true, 'none', 'solid', true],
+  );
+  const focused = await big.screenshot({ clip: await outlineArea() });
+  assert.ok(!focused.equals(unfocused), 'focus outline painted below the reading');
+  await big.evaluate(() => document.activeElement.blur());
   await big.locator('#prompt-text').evaluate((e) => (e.scrollTop = e.scrollHeight));
   await big.waitForTimeout(100);
   assert.deepEqual(
@@ -1289,8 +1364,17 @@ try {
   await small.waitForTimeout(200);
   await small.locator('#start-game').click();
   await small.locator('#yomi-flip:not(.is-back)').waitFor();
+  // 本物のお手つきの知らせは短い知らせ（.brief）、そのあとの主催者あての知らせ（同じ通信環境の人の退出）は .brief を外す
+  const smallSaid = await small.locator('#prompt-text').innerText();
+  const smallMiss = bigCards.slice(0, 10).find((c) => !smallSaid.startsWith(c.kana)).kana;
+  await small.getByRole('button', { name: smallMiss + 'の札', exact: true }).click();
+  await small.locator('#game-message.brief').filter({ hasText: 'お手つき' }).waitFor();
   await small.locator('#players .kick').first().click();
   await small.locator('#game-message').filter({ hasText: '通信環境' }).waitFor();
+  assert.equal(
+    await small.evaluate(() => document.getElementById('game-message').classList.contains('brief')),
+    false,
+  );
   assert.deepEqual(
     await small.evaluate(() => {
       const m = document.getElementById('game-message').getBoundingClientRect();

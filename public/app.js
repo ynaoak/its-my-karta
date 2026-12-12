@@ -1634,9 +1634,21 @@ function promptCue() {
     icons();
   }
   text.classList.toggle('more', more);
+  // ぼかしは文の欄には掛けず（掛けるとフォーカスの枠まで消える）、文の下端に重ねた札の色のグラデーションで見せる
+  if (more) {
+    const fade = parseFloat(getComputedStyle(text).fontSize) * 1.4;
+    box.style.setProperty(
+      '--fade-top',
+      text.offsetTop + text.clientTop + text.clientHeight - fade + 'px',
+    );
+    box.style.setProperty('--fade-left', text.offsetLeft + text.clientLeft + 'px');
+    box.style.setProperty('--fade-w', text.clientWidth + 'px');
+    box.style.setProperty('--fade-h', fade + 'px');
+  }
   if (!cue) return;
   cue.hidden = !more;
-  if (more) cue.style.top = text.offsetTop + text.offsetHeight + 'px';
+  // 印は文の欄の下にあけた余白（送れる枠のときだけ）の、フォーカスの枠より下に置き、音声のクレジットや残り秒数の合図と重ねない
+  if (more) cue.style.top = text.offsetTop + text.offsetHeight + 7 + 'px';
 }
 $('prompt-text').addEventListener('scroll', promptCue, { passive: true });
 // 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
