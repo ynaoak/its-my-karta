@@ -1713,17 +1713,18 @@ function renderPlayers(b) {
         .find(Boolean);
   (next || $('players')).focus({ preventScroll: !next });
 }
-// 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→2列」と段階を上げる。
+// 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→さらに詰める→2列→2列で詰める」と段階を上げる。
 // 毎回いちばん読みやすい段階から測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
 function fitPlayers() {
   const list = $('players'),
     n = list.children.length,
     measure = document.body.classList.contains('stream-mode') && !$('game').hidden;
-  const steps = measure ? ['', 'line', 'many', 'two'] : [n > 8 ? 'many' : ''];
+  const steps = measure ? ['', 'line', 'many', 'tight', 'two', 'two tight'] : [n > 8 ? 'many' : ''];
   for (const step of steps) {
-    list.dataset.count = step === 'many' || step === 'two' ? 'many' : '';
+    list.dataset.count = step && step !== 'line' ? 'many' : '';
     list.classList.toggle('one-line', step === 'line');
-    list.classList.toggle('two-col', step === 'two');
+    list.classList.toggle('tight', step.endsWith('tight'));
+    list.classList.toggle('two-col', step.startsWith('two'));
     if (!measure || list.scrollHeight <= list.clientHeight + 1) break;
   }
 }

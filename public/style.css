@@ -1961,11 +1961,16 @@ body.stream-mode {
 .stream-mode .site-faq {
   display: none !important;
 }
+/* 読み札の欄（札と「もう一度」）の最低の高さ。文言の行や期限の知らせが出ても読み札はここまでしか縮めず、
+   足りない分は順位表を詰めて（2列にして）あける */
+.stream-mode #game {
+  --yomi-min: min(180px, 34vh);
+}
 /* 札が多いときは読み札と順位表を左の1列にまとめ、札の列を広くとる。
    順位表は高さの3分の1ほどまでにして、はみ出す分は順位表の中で送る（読み札の高さを先に確保する） */
 .stream-mode #game.big-deck {
   grid-template-columns: minmax(0, 24fr) minmax(0, 76fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr) fit-content(36%) auto;
+  grid-template-rows: auto auto auto minmax(var(--yomi-min), 1fr) fit-content(36%) auto;
   grid-template-areas:
     'ctrl ctrl'
     'invite invite'
@@ -2008,6 +2013,18 @@ body.stream-mode {
 .stream-mode #game.big-deck .players[data-count='many'] .score {
   font-size: clamp(13px, 1vw, 20px);
 }
+/* 2列にする前に、行の上下の余白と得点の文字をもう少し詰めて1列のまま入れる（名前の幅を残す） */
+.stream-mode #game .players.tight[data-count] {
+  gap: 2px;
+}
+.stream-mode #game .players.tight[data-count] .player {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  line-height: 1.2;
+}
+.stream-mode #game .players.tight[data-count] .score {
+  font-size: clamp(15px, 1.2vw, 24px);
+}
 /* 詰めても入らないときは2列にして、12人でも全員が画面に入るようにする（札の数によらない） */
 .stream-mode #game .players.two-col[data-count] {
   display: grid;
@@ -2040,6 +2057,15 @@ body.stream-mode {
 }
 .stream-mode #game .players.two-col[data-count].hosting .player {
   grid-template-columns: auto minmax(0, 1fr) auto 24px;
+}
+/* 2列でも入らないときは、行の間と上下の余白を詰める（退出ボタンが行からはみ出さない1pxは残す） */
+.stream-mode #game .players.two-col.tight[data-count] {
+  row-gap: 1px;
+}
+.stream-mode #game .players.two-col.tight[data-count] .player {
+  padding-top: 1px;
+  padding-bottom: 1px;
+  line-height: 1.2;
 }
 /* 1100px未満の2列は席の番号を外して名前の幅をとる（色の帯で見分けられる） */
 @media (max-width: 1099px) {
@@ -2097,7 +2123,7 @@ body.stream-mode {
   z-index: 20;
   display: grid;
   grid-template-columns: minmax(0, 30fr) minmax(0, 50fr) minmax(0, 20fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(var(--yomi-min), 1fr) auto;
   grid-template-areas:
     'ctrl ctrl ctrl'
     'invite invite invite'
@@ -2199,7 +2225,14 @@ body.stream-mode {
 .stream-mode .yomi-front > span {
   font-size: clamp(14px, 1.1vw, 22px);
 }
+.stream-mode .yomi-front > :not(#prompt-text) {
+  flex: none;
+}
+/* 12pxでも入らないときは、文の部分だけを送れる枠にする（fitPrompt がキーボードでも届くようにする） */
 .stream-mode #prompt-text {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0.3em 0;
   font-size: clamp(28px, 3.4vw, 64px);
   font-weight: 800;
@@ -2960,6 +2993,15 @@ body:not(.stream-mode) #game.ended .players {
   body:not(.stream-mode) #game.many-cards .board {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 27vh), 1fr));
     gap: 8px;
+  }
+}
+/* 札が多い1100px未満の配信画面では、文言（お手つき・期限の知らせ）を1行にして読み札の高さを残す。
+   はみ出す分は「…」で省くが、文字は要素に残るので読み上げでは全文が読まれる */
+@media (max-width: 1099px) {
+  .stream-mode #game.big-deck #game-message {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 /* 960px未満の2列は、札が高さで大きさの決まる幅なので、左の列を少し広げて名前の幅をとる */

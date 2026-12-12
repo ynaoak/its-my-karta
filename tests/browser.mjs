@@ -870,6 +870,36 @@ try {
     }));
   const at720 = await bigLayout();
   assert.ok(at720.font >= 24 && at720.card >= 84 && at720.board, JSON.stringify(at720));
+  // 960x540・12人でお手つきの文言が出ても、読み札（22字ほど）は縮みすぎず、文が切れない（入らなければ送れる）。
+  // 文言は1行に収め、全文は要素に残す（読み上げ用）
+  await big.setViewportSize({ width: 960, height: 540 });
+  await big.waitForTimeout(200);
+  const bigSaid = await big.locator('#prompt-text').innerText();
+  const miss = bigCards.find((c) => !bigSaid.startsWith(c.kana)).kana;
+  await big.getByRole('button', { name: miss + 'の札', exact: true }).click();
+  await big.locator('#game-message').filter({ hasText: 'お手つき' }).waitFor();
+  await big.waitForTimeout(300);
+  const missed540 = await big.evaluate(() => {
+    const box = document.querySelector('.yomi-front'),
+      text = document.getElementById('prompt-text'),
+      msg = document.getElementById('game-message');
+    return {
+      len: [...text.textContent].length,
+      font: parseFloat(getComputedStyle(text).fontSize),
+      shown:
+        (box.scrollHeight <= box.clientHeight + 1 && text.scrollHeight <= text.clientHeight + 1) ||
+        (text.tabIndex === 0 && getComputedStyle(text).overflowY === 'auto'),
+      card: Math.round(box.getBoundingClientRect().height),
+      msg: msg.textContent.includes('次の読み札まで札はとれません') && msg.clientHeight < 40,
+    };
+  });
+  assert.ok(
+    missed540.len >= 22 && missed540.font >= 14 && missed540.shown && missed540.msg,
+    JSON.stringify(missed540),
+  );
+  assert.deepEqual(await rowsReachable(), { fits: true, all: true, reach: true, n: 12 });
+  await big.setViewportSize({ width: 1280, height: 720 });
+  await big.waitForTimeout(200);
   // 退出ボタンにフォーカスがあるまま順位表が描き直されても、同じ人のボタンに残る
   const kickFor = big.locator('#players .kick').first();
   const kickId = await kickFor.evaluate((e) => e.closest('.player').dataset.id);
@@ -1207,6 +1237,61 @@ try {
   }
   for (const ws of smallBots) if (ws.readyState === 1) ws.close();
   checks++;
+  // 札5枚・12人の待機中（期限の知らせあり）でも、900x500と960x540の主催者の画面で全員の行が入り、
+  // 名前の欄は4文字ぶん以上（2列で名前が2文字ほどになり、退出させる人が分からなくならない）
+  const crowdRoom = await (
+    await api('/api/rooms', {
+      method: 'POST',
+      data: { cards: bigCards.slice(0, 5), rules: { mode: 'all', memorizeSeconds: 0 }, ttl: 300 },
+    })
+  ).json();
+  const crowd = await page();
+  await crowd.setViewportSize({ width: 960, height: 540 });
+  await crowd.goto(`${base}/?room=${crowdRoom.id}&view=stream`);
+  await crowd.locator('#login').click();
+  await crowd.getByText('テスト利用者', { exact: true }).waitFor();
+  await crowd.locator('#player-name').fill('はいしんしゃ');
+  await crowd.locator('#join-room').click();
+  await crowd.locator('#start-game').waitFor({ state: 'visible' });
+  if (!(await crowd.evaluate(() => document.body.classList.contains('stream-mode'))))
+    await crowd.locator('#stream-toggle').click();
+  const crowdBots = [];
+  await joinBots(crowdRoom.id, 11, crowdBots);
+  await crowd.locator('#players .player').nth(11).waitFor();
+  await crowd.locator('#expiry-hint').filter({ hasText: '招待URLの期限' }).waitFor();
+  for (const [width, height] of [
+    [900, 500],
+    [960, 540],
+  ]) {
+    await crowd.setViewportSize({ width, height });
+    await crowd.waitForTimeout(200);
+    const lobby = await crowd.evaluate(() => {
+      const list = document.getElementById('players'),
+        box = list.getBoundingClientRect(),
+        rows = [...list.children];
+      return {
+        n: rows.length,
+        hint: document.getElementById('expiry-hint').getClientRects().length > 0,
+        all:
+          list.scrollHeight <= list.clientHeight + 1 &&
+          rows.every((e) => {
+            const r = e.getBoundingClientRect();
+            return r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.bottom <= innerHeight;
+          }),
+        ems:
+          Math.min(
+            ...rows.map(
+              (row) =>
+                row.querySelector('.player-name').getBoundingClientRect().width /
+                parseFloat(getComputedStyle(row.querySelector('.pname')).fontSize),
+            ),
+          ) >= 4,
+      };
+    });
+    assert.deepEqual(lobby, { n: 12, hint: true, all: true, ems: true }, `${width}x${height}`);
+  }
+  for (const b of crowdBots) b.ws.close();
+  await crowd.close();
   // 低い配信画面（960x540）・札10枚・長い名前の8人でも、待機中と対戦中の両方で全員の行が順位表の枠に入る。
   // 主催者の画面と参加者の画面の両方。1280x720では名前の2行の折り返しを保つ
   const shortRoom = await (

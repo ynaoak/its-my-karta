@@ -77,6 +77,51 @@ try {
   assert.equal(tail.status, 206);
   assert.equal(tail.headers.get('Content-Range'), 'bytes 90-99/100');
   assert.equal((await tail.arrayBuffer()).byteLength, 10);
+  // HEAD: headers from head() only (no body), with the same range answers as GET.
+  const headOf = async (headers) => {
+    const res = await api(audio, { method: 'HEAD', headers, user: null });
+    assert.equal((await res.arrayBuffer()).byteLength, 0);
+    return res;
+  };
+  const head = await headOf({});
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Content-Length'), '100');
+  assert.equal(head.headers.get('Content-Type'), 'audio/wav');
+  assert.equal(head.headers.get('Accept-Ranges'), 'bytes');
+  assert.ok(head.headers.get('ETag'));
+  for (const [r, cr, len] of [
+    ['bytes=0-19', 'bytes 0-19/100', '20'],
+    ['bytes=90-500', 'bytes 90-99/100', '10'],
+    ['bytes=-30', 'bytes 70-99/100', '30'],
+    ['bytes=-500', 'bytes 0-99/100', '100'],
+  ]) {
+    const res = await headOf({ Range: r });
+    assert.equal(res.status, 206, r);
+    assert.equal(res.headers.get('Content-Range'), cr, r);
+    assert.equal(res.headers.get('Content-Length'), len, r);
+  }
+  for (const r of ['bytes=100-', 'bytes=-0']) {
+    const res = await headOf({ Range: r });
+    assert.equal(res.status, 416, r);
+    assert.equal(res.headers.get('Content-Range'), 'bytes */100');
+  }
+  const headBad = await headOf({ Range: 'bytes=0-1,4-5' });
+  assert.equal(headBad.status, 200);
+  assert.equal(headBad.headers.get('Content-Range'), null);
+  assert.equal((await headOf({ 'If-None-Match': head.headers.get('ETag') })).status, 304);
+  const headMissing = await api(audio.replace(/[a-f0-9]{64}$/, '0'.repeat(64)), {
+    method: 'HEAD',
+    user: null,
+  });
+  assert.equal(headMissing.status, 404);
+  await headMissing.arrayBuffer();
+  // A range on a missing file is a 404, not a 416.
+  const rangeMissing = await api(audio.replace(/[a-f0-9]{64}$/, '0'.repeat(64)), {
+    headers: { Range: 'bytes=0-1' },
+    user: null,
+  });
+  assert.equal(rangeMissing.status, 404);
+  await rangeMissing.arrayBuffer();
   ok();
   const cards = [
     { kana: 'あ', text: 'あさのひかり', image, audio, credit: '録音テスト' },
@@ -365,6 +410,9 @@ try {
   assert.equal(paused.reading, false);
   await new Promise((r) => setTimeout(r, 2000));
   assert.deepEqual(await peek(), paused, 'no card is read while paused');
+  // Reading resumed after a long pause: the expiry slides to at least 10 minutes ahead.
+  await allStub.fetch('https://room/__expiry?in=60000');
+  const resumedAt = Date.now();
   const haBack = await json(`/api/rooms/${allLong.id}/resume`, {
     method: 'POST',
     user: null,
@@ -375,6 +423,9 @@ try {
     headers: { Upgrade: 'websocket' },
   });
   const ha2 = monitor(haWs.webSocket);
+  const unpauseState = await ha2.wait((e) => e.type === 'state');
+  assert.ok(unpauseState.expiresAt >= resumedAt + 10 * 60_000 - 1000, 'unpause extends the expiry');
+  assert.ok(unpauseState.expiresAt <= Date.now() + 10 * 60_000);
   const unpaused = await ha2.wait((e) => e.type === 'state' && e.round === 3 && e.prompt);
   assert.equal(unpaused.paused, false);
   ha2.ws.send(JSON.stringify({ type: 'end' }));
@@ -418,11 +469,24 @@ try {
     message: 'お手つき中です。次の読み札まで待ってください',
     lockedOut: true,
   });
+  // A take slides the expiry to at least 10 minutes ahead (a slow game does not expire).
+  const rrStub = ns.get(ns.idFromString(rr.id));
+  await rrStub.fetch('https://room/__expiry?in=60000');
+  const takenAt = Date.now();
   rh.ws.send(JSON.stringify({ type: 'tap', card: kanaOf(state), round: state.round }));
-  await rh.wait((e) => e.type === 'state' && e.players.find((p) => p.id === rh.id).score === 1);
+  const took = await rh.wait(
+    (e) => e.type === 'state' && e.players.find((p) => p.id === rh.id).score === 1,
+  );
+  assert.ok(took.expiresAt >= takenAt + 10 * 60_000 - 1000, 'a take extends the expiry');
+  assert.ok(took.expiresAt <= Date.now() + 10 * 60_000);
   state = await rg.wait((e) => e.type === 'state' && e.round === 2 && e.prompt);
   assert.ok(state.players.every((p) => !p.lockedOut));
   assert.equal(state.lockedOut, false);
+  // The sliding is capped at the end of the memorize time + 2.5 h: 3 minutes left here.
+  const { cap } = await (
+    await rrStub.fetch(`https://room/__deadline?ago=${150 * 60_000 - 3 * 60_000}`)
+  ).json();
+  await rrStub.fetch('https://room/__expiry?in=60000');
   // Everyone connected misses: the card stays on the board and the next one is read.
   for (const m of [rh, rg])
     m.ws.send(JSON.stringify({ type: 'tap', card: wrong(state), round: state.round }));
@@ -435,6 +499,8 @@ try {
   // Only one card is left, so the skipped card may (and must) be read again.
   assert.equal(kanaOf(skipped), kanaOf(state));
   assert.ok(skipped.cardTimeoutAt > Date.now());
+  assert.equal(skipped.expiresAt, cap, 'the cap bounds the sliding expiry');
+  assert.equal((await (await rrStub.fetch('https://room/__peek')).json()).expires, cap);
   rh.ws.close();
   await rg.wait(
     (e) => e.type === 'state' && e.players.find((p) => p.id === rh.id)?.connected === false,

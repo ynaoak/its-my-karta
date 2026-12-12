@@ -1,5 +1,5 @@
 import app, { KarutaRoom as Base } from '../src/worker.ts';
-import { IDLE_MS } from '../src/room.ts';
+import { IDLE_MS, MAX_LIVE_PLAY_MS } from '../src/room.ts';
 export default app;
 export class KarutaRoom extends Base {
   async fetch(req) {
@@ -35,6 +35,14 @@ export class KarutaRoom extends Base {
       await this.ctx.storage.put('room', r);
       await this.ctx.storage.setAlarm(r.expires);
       return Response.json({ ok: true });
+    }
+    if (path === '/__deadline') {
+      // The memorize time ended ?ago ms ago (moves the MAX_LIVE_PLAY_MS cap on sliding expiry).
+      const r = await this.ctx.storage.get('room');
+      r.deadline = Date.now() - Number(new URL(req.url).searchParams.get('ago'));
+      this.room = r;
+      await this.ctx.storage.put('room', r);
+      return Response.json({ deadline: r.deadline, cap: r.deadline + MAX_LIVE_PLAY_MS });
     }
     if (path === '/__time') {
       const r = await this.ctx.storage.get('room');

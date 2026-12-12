@@ -97,6 +97,14 @@ const NEXT_CARD_MS = 1500;
 const MIN_PLAY_MS = 30 * 60_000;
 const MAX_PLAY_MS = 2 * 60 * 60_000;
 const EXPIRY_MARGIN_MS = 2 * 60_000;
+/**
+ * The expiry also slides while the game makes progress (a card read or taken, reading resumed
+ * after a pause): it is kept at least this far ahead, so a slow game (skipped cards read again)
+ * or a long pause does not expire mid-play.
+ */
+export const PLAY_EXTEND_MS = 10 * 60_000;
+/** The sliding never goes past the end of the memorize time plus this (the room's hard bound). */
+export const MAX_LIVE_PLAY_MS = 150 * 60_000;
 /** After this many cards in a row go unread by anyone (nobody connected), reading pauses. */
 const EMPTY_SKIPS = 2;
 /** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
@@ -339,8 +347,15 @@ export class KarutaRoom extends DurableObject<Env> {
       r.current = available[crypto.getRandomValues(new Uint32Array(1))[0] % available.length].id;
       r.round++;
       r.readAt = Date.now();
+      this.extend(r.readAt);
     }
     r.nextAt = 0;
+  }
+  /** The game made progress: keep the room alive PLAY_EXTEND_MS more (see MAX_LIVE_PLAY_MS). */
+  private extend(now = Date.now()) {
+    const r = this.room!;
+    if (r.phase !== 'play') return;
+    r.expires = Math.max(r.expires, Math.min(now + PLAY_EXTEND_MS, r.deadline + MAX_LIVE_PLAY_MS));
   }
   /** Put the current card back on the board (untaken) and read the next one shortly. */
   private skip(reason: 'allLocked' | 'timeout', now = Date.now()) {
@@ -631,6 +646,7 @@ export class KarutaRoom extends DurableObject<Env> {
             r.paused = false;
             r.emptySkips = 0;
             if (r.phase === 'play' && !r.current) r.nextAt = Date.now() + NEXT_CARD_MS;
+            this.extend();
           }
           const pair = new WebSocketPair();
           this.ctx.acceptWebSocket(pair[1]);
@@ -787,6 +803,7 @@ export class KarutaRoom extends DurableObject<Env> {
           r.current = undefined;
           r.readAt = undefined;
           r.nextAt = now + NEXT_CARD_MS;
+          this.extend(now);
           if (r.taken.length === r.cards.length) {
             await this.finish('all');
             return;
