@@ -2853,8 +2853,9 @@ body:not(.stream-mode) #game.ended .players {
 .lock-note {
   word-break: auto-phrase;
 }
-/* 読み札の文が送れる枠のときの続きの合図：下端のぼかしと、文のすぐ下の真ん中の下向きの印。
-   印は文の欄の下にあけた余白に置き、文にも音声のクレジットにも、右下に出る残り秒数の合図にも重ねない。
+/* 読み札の文が送れる枠のときの続きの合図：下端のぼかしと、札の下の余白の左端の下向きの印。
+   印は残り秒数の合図のためにいつもあけてある下の余白（右に残り秒数、下端に帯）の左に置くので、
+   文の欄の下に別の余白をあけず、音声のクレジットにも残り秒数の合図にも重ねない。
    ぼかしは文の欄にマスクを掛けず（フォーカスの枠まで消えてしまう）、札の色へのグラデーションを上に重ねる */
 .yomi-front {
   --face-bg: var(--tint-yellow);
@@ -2872,12 +2873,9 @@ body:not(.stream-mode) #game.ended .players {
   content: '';
   pointer-events: none;
 }
-body:is(.in-game, .stream-mode) #prompt-text[tabindex] {
-  margin-bottom: 28px;
-}
 #prompt-more {
   position: absolute;
-  left: 50%;
+  left: 12px;
   z-index: 1;
   display: flex;
   align-items: center;
@@ -2885,7 +2883,6 @@ body:is(.in-game, .stream-mode) #prompt-text[tabindex] {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  transform: translateX(-50%);
   background: var(--ink);
   color: var(--paper);
   font-size: 0;
@@ -3070,7 +3067,7 @@ body:not(.icons-ready) #prompt-more::before {
   }
 }
 /* 札が多く高さの低い配信画面（960x540・900x500など）では、読み札の欄の最低の高さを下げて、
-   折り返した知らせが出ても順位表の全員を入れる。「もう一度聞く」を小さくして、札の文の高さは残す */
+   折り返した知らせが出ても順位表の全員を入れる。「もう一度聞く」と札の上の余白を小さくして、札の文の高さは残す */
 @media (max-height: 559px) {
   .stream-mode #game.big-deck {
     --yomi-min: min(136px, 27vh);
@@ -3080,26 +3077,42 @@ body:not(.icons-ready) #prompt-more::before {
     margin-top: 4px;
     padding-block: 2px;
   }
-  /* 知らせが出ているときは見出し（読み札）を外して、文の入る高さを残す（960x540で3行の知らせが出ても文を16px以上にする） */
+  .stream-mode #game.big-deck .yomi-front {
+    padding-top: 6px;
+  }
+}
+/* 札が多い720px未満の高さの配信画面では、高さによらず同じ決まりで札の文の高さを残す（高さが増えて文が小さくなる段差を作らない）。
+   ・知らせが出ているときは見出し（読み札）を外す（音声のクレジットと知らせが重なっても文を2行以上見せる）
+   ・札の下の余白は、残り秒数の合図の1行ぶん（下端の帯を含む）だけを札の初めからとっておき、合図が出ても文の大きさを変えない。
+     続きの下向きの印もこの余白の左に置く
+   ・文の上下のあきと、音声のクレジットの行の間を詰める */
+@media (max-height: 719px) {
+  .stream-mode #game.big-deck #prompt-text {
+    margin-block: 0.15em;
+  }
   .stream-mode #game.big-deck:has(#game-message:not(:empty)) .yomi-front > #prompt-label {
     display: none;
   }
-}
-/* 1024x576より低い配信画面では、音声のクレジットも残り秒数の合図もないとき札の下の余白を詰める */
-@media (max-height: 575px) {
-  .stream-mode
-    #game.big-deck
-    .yomi-front:not(:has(#prompt-credit:not(:empty), #card-timeout:not([hidden]))) {
-    padding-bottom: 8px;
+  .stream-mode #game.big-deck .yomi-front {
+    padding-bottom: max(24px, calc(clamp(16px, 1.3vw, 24px) * 1.2 + 4px));
+  }
+  .stream-mode #game.big-deck .card-timeout {
+    padding-bottom: 4px;
+  }
+  .stream-mode #game.big-deck #prompt-credit {
+    line-height: 1.3;
   }
 }
-/* さらに低いとき（900x500など）は、見出し（読み札）を外し余白を詰めて、文の入る高さを残す */
+/* 1000x562〜1280x719では、読み札の欄の最低の高さを画面の高さにつれて増やし、知らせが出たときに高い画面ほど文が小さくなることがないようにする */
+@media (min-height: 560px) and (max-height: 719px) {
+  .stream-mode #game.big-deck {
+    --yomi-min: min(200px, 34vh);
+  }
+}
+/* さらに低いとき（900x500など）は、知らせがなくても見出し（読み札）を外し、順位表の上を詰めて、文の入る高さを残す */
 @media (max-height: 519px) {
   .stream-mode #game.big-deck .players {
     margin-top: 4px;
-  }
-  .stream-mode #game.big-deck .yomi-front {
-    padding-top: 6px;
   }
   .stream-mode #game.big-deck .yomi-front > #prompt-label {
     display: none;

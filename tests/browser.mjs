@@ -1003,7 +1003,8 @@ try {
           b.bottom <= a.top,
         timeout = document.getElementById('card-timeout');
       timeout.hidden = false;
-      const tr = document.getElementById('card-timeout-text').getBoundingClientRect();
+      const tr = document.getElementById('card-timeout-text').getBoundingClientRect(),
+        barH = timeout.querySelector('.card-timeout-bar').getBoundingClientRect().height;
       timeout.hidden = true;
       return {
         tab: text.getAttribute('tabindex'),
@@ -1015,13 +1016,14 @@ try {
           text.classList.contains('more') &&
           getComputedStyle(text).maskImage === 'none' &&
           getComputedStyle(text.parentElement, '::after').backgroundImage.includes('gradient'),
+        // 印は文の欄の下（札の下の余白）に置き、下端の残り秒数の帯より上に収める
         cue:
           !!cue &&
           !cue.hidden &&
           getComputedStyle(cue).display !== 'none' &&
           c.width >= 16 &&
-          c.top >= t.bottom + 6 &&
-          c.bottom <= box.bottom + 1 &&
+          c.top >= t.bottom - 0.5 &&
+          c.bottom <= box.bottom - 3 - barH + 0.5 &&
           c.left >= box.left &&
           c.right <= box.right,
         clear: !!cue && apart(c, document.getElementById('prompt-credit').getBoundingClientRect()),
@@ -1030,6 +1032,7 @@ try {
       };
     });
   for (const [width, height] of [
+    [1024, 576],
     [960, 540],
     [900, 500],
   ]) {
@@ -1115,6 +1118,105 @@ try {
     }),
     [null, 0, false, true],
   );
+  // 音声のクレジットと3行の知らせが重なっても、低い配信画面で文の欄に2行以上が見え、22字ほどの読み札は14px以上。
+  // 残り秒数の合図が出ても文の大きさは変わらず、知らせが消えると大きさが戻る。
+  // 高い画面ほど文が小さくなる段差を作らない（1024x576 は 1000x562 より小さくしない）
+  const longNote =
+    '主催者と同じ通信環境の人なので、退出させても同じ端末から再参加できます。必要なら招待URLを作り直してください';
+  const readingState = () =>
+    big.evaluate(() => {
+      const t = document.getElementById('prompt-text'),
+        cs = getComputedStyle(t);
+      return {
+        len: [...t.textContent].length,
+        font: Math.round(parseFloat(cs.fontSize) * 10) / 10,
+        // 高さの端数の丸めで1pxまでは欠けてよい（行の高さの上下のあきの中なので字は切れない）
+        lines: Math.floor(((t.clientHeight + 1) / parseFloat(cs.lineHeight)) * 10) / 10,
+        tab: t.getAttribute('tabindex'),
+      };
+    });
+  // 残り秒数の合図は札の残り時間で出し入れされるので、測る間だけ出したままにする
+  const withCountdown = async () => {
+    await big.evaluate(() => {
+      const box = document.getElementById('card-timeout');
+      document.getElementById('card-timeout-text').textContent = 'あと5秒で次の札へ';
+      box.hidden = false;
+      Object.defineProperty(box, 'hidden', { configurable: true, get: () => false, set() {} });
+    });
+    await big.waitForTimeout(250);
+    const shown = await readingState();
+    await big.evaluate(() => {
+      const box = document.getElementById('card-timeout');
+      delete box.hidden;
+      box.hidden = true;
+    });
+    await big.waitForTimeout(250);
+    return shown;
+  };
+  const lowFonts = {};
+  for (const [width, height] of [
+    [900, 500],
+    [960, 540],
+    [1000, 562],
+    [1024, 576],
+  ]) {
+    await big.evaluate(() => {
+      document.getElementById('prompt-credit').textContent = 'VOICEVOX:春日部つむぎ';
+    });
+    await note('');
+    await big.setViewportSize({ width, height });
+    await big.waitForTimeout(300);
+    const plain = await readingState();
+    await note(longNote);
+    await big.waitForTimeout(300);
+    const noted = await readingState();
+    const counting = await withCountdown();
+    await note('');
+    await big.waitForTimeout(300);
+    // 知らせのあいだに詰めた順位表は次に画面の大きさが変わるまで詰めたままなので、戻った大きさは知らせの前以上
+    const cleared = await readingState();
+    lowFonts[width] = { plain: plain.font, noted: noted.font };
+    assert.ok(
+      noted.len >= 22 &&
+        noted.lines >= 2 &&
+        noted.font >= 14 &&
+        counting.font === noted.font &&
+        cleared.tab === null &&
+        cleared.font >= plain.font - 0.5,
+      `${width}x${height} ${JSON.stringify({ plain, noted, counting, cleared })}`,
+    );
+  }
+  assert.ok(
+    lowFonts[1024].plain >= lowFonts[1000].plain && lowFonts[1024].noted >= lowFonts[1000].noted,
+    JSON.stringify(lowFonts),
+  );
+  // 知らせが出て送れる枠（12px）になった長めの読み札も、知らせが消えれば送れる枠をやめて大きく戻る
+  const said45 =
+    'あさの ひかりが まどから さして きょうも げんきに はいしん かいし みんな おはよう ございます';
+  await big.setViewportSize({ width: 900, height: 500 });
+  await big.evaluate((t) => {
+    const text = document.getElementById('prompt-text');
+    text.textContent = t;
+    text.className = 'len-m';
+  }, said45);
+  await note(longNote);
+  await big.waitForTimeout(300);
+  const scrolled45 = await readingState();
+  const counting45 = await withCountdown();
+  await note('');
+  await big.waitForTimeout(300);
+  const cleared45 = await readingState();
+  assert.ok(
+    scrolled45.tab === '0' &&
+      scrolled45.lines >= 2 &&
+      counting45.font === scrolled45.font &&
+      cleared45.tab === null &&
+      cleared45.font >= 14,
+    JSON.stringify({ scrolled45, counting45, cleared45 }),
+  );
+  await big.evaluate(() => {
+    document.getElementById('prompt-credit').textContent = '';
+  });
   await big.setViewportSize({ width: 1280, height: 720 });
   await big.waitForTimeout(200);
   // 退出ボタンにフォーカスがあるまま順位表が描き直されても、同じ人のボタンに残る

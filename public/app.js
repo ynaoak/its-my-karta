@@ -1588,6 +1588,12 @@ function fitPrompt() {
   const text = $('prompt-text'),
     box = text.closest('.yomi-front');
   text.style.fontSize = '';
+  // 前に合わせたときの送れる枠の状態（ぼかし・下向きの印）を外してから測る。外さないと、前の印の位置で札が
+  // はみ出して見えたり、知らせが消えて高さが戻っても小さいまま送れる枠に残ったりする。
+  // キーボードで文の欄にいるときは、フォーカスを失わないよう tabindex だけは残す（見た目には効かない）
+  if (document.activeElement !== text) text.removeAttribute('tabindex');
+  text.classList.remove('more');
+  if ($('prompt-more')) $('prompt-more').hidden = true;
   // スマホを横にしたときは文の部分だけが送れる枠になる。12pxでも入らなければ送れるようにし、キーボードでも届くようにする
   const scrollable = () => {
     if (text.scrollHeight > text.clientHeight + 1) text.tabIndex = 0;
@@ -1647,8 +1653,16 @@ function promptCue() {
   }
   if (!cue) return;
   cue.hidden = !more;
-  // 印は文の欄の下にあけた余白（送れる枠のときだけ）の、フォーカスの枠より下に置き、音声のクレジットや残り秒数の合図と重ねない
-  if (more) cue.style.top = text.offsetTop + text.offsetHeight + 7 + 'px';
+  if (!more) return;
+  // 印は札の下の余白（残り秒数の合図のためにいつもあけてある）の左端、文の左にそろえて置く。
+  // 右の残り秒数の文字にも、下端の帯にも、余白より上の音声のクレジットにも重ねない。
+  // 余白が印と帯の高さより狭いときだけ、印を上（文の下端のぼかしの上）にずらす
+  const pad = parseFloat(getComputedStyle(box).paddingBottom) || 0,
+    bar = parseFloat(getComputedStyle(box.querySelector('.card-timeout-bar')).height) || 4,
+    size = cue.offsetHeight || 20,
+    room = pad - bar - size;
+  cue.style.top = box.clientHeight - pad + (room > 0 ? room / 2 : room) + 'px';
+  cue.style.left = text.offsetLeft + text.clientLeft + 'px';
 }
 $('prompt-text').addEventListener('scroll', promptCue, { passive: true });
 // 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
