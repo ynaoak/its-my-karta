@@ -6,6 +6,12 @@ ort.env.wasm.wasmPaths = {
   mjs: new URL('/vendor/ort-wasm-simd-threaded.mjs', self.location.href).href,
   wasm: new URL('/api/tts/runtime/ort-wasm-simd-threaded.wasm', self.location.href).href,
 };
+const STAGES = {
+  model: 'モデルを読み込み中',
+  phonemizer: '読み方の辞書を準備中',
+  ready: '準備完了',
+  init: '準備中',
+};
 let piper;
 self.onmessage = async ({ data }) => {
   try {
@@ -22,7 +28,10 @@ self.onmessage = async ({ data }) => {
         return m;
       },
       onProgress: ({ stage, progress }) =>
-        postMessage({ type: 'progress', message: `${stage} ${Math.round(progress * 100)}%` }),
+        postMessage({
+          type: 'progress',
+          message: `${STAGES[stage] || '準備中'} ${Math.round(progress * 100)}%`,
+        }),
     });
     const result = await piper.synthesize(data.text, { language: 'ja' });
     if (

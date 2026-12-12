@@ -1970,13 +1970,12 @@ body.stream-mode {
 /* 札が多いときは読み札と順位表を左の1列にまとめ、札の列を広くとる。
    順位表は高さの3分の1ほどまでにして、はみ出す分は順位表の中で送る（読み札の高さを先に確保する）。
    左の列の余白や小さな文字は、16:9より横長の画面（1920x720の窓など）では高さに合わせた大きさ（--u）にして、
-   横幅につれて大きくなった余白や知らせの文字で読み札の文の高さが削られないようにする（16:9以下の画面では1vwと同じ）。
-   順位表をいちばん詰めても入らないときは、fitPlayers が読み札の欄の最低の高さの一部（--yomi-give）を順位表に譲る */
+   横幅につれて大きくなった余白や知らせの文字で読み札の文の高さが削られないようにする（16:9以下の画面では1vwと同じ） */
 .stream-mode #game.big-deck {
   --u: min(1vw, 1.78vh);
   grid-template-columns: minmax(0, 24fr) minmax(0, 76fr);
   grid-template-rows:
-    auto auto auto minmax(calc(var(--yomi-min) - var(--yomi-give, 0px)), 1fr)
+    auto auto auto minmax(var(--yomi-min), 1fr)
     fit-content(36%) auto;
   grid-template-areas:
     'ctrl ctrl'

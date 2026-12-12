@@ -54,8 +54,13 @@ function notice(message, sticky = false) {
   if (message && !sticky) noticeTimer = setTimeout(() => notice(''), 6000);
 }
 $('notice-close').onclick = () => notice('');
+const GENERIC_ERROR = 'エラーが発生しました。もう一度お試しください';
+// アプリが投げた Error（日本語の文）だけをそのまま見せる。ブラウザ由来の英語の例外は定型文にする
+function errorText(e) {
+  return e instanceof Error && e.constructor === Error && e.message ? e.message : GENERIC_ERROR;
+}
 function error(e) {
-  notice(e.message || String(e), true);
+  notice(errorText(e), true);
 }
 function key() {
   return `karuta-draft:${account || 'guest'}`;
@@ -132,14 +137,26 @@ async function api(path, { method = 'GET', data, raw, headers = {} } = {}) {
   guarded(gen);
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
-  const r = await fetch(path, {
-    method,
-    headers,
-    body: raw ?? (data === undefined ? undefined : JSON.stringify(data)),
-  });
-  const b = await r.json();
-  if (!r.ok) throw new Error(b.error || `通信エラー ${r.status}`);
-  return b;
+  let r;
+  try {
+    r = await fetch(path, {
+      method,
+      headers,
+      body: raw ?? (data === undefined ? undefined : JSON.stringify(data)),
+    });
+  } catch {
+    throw new Error('通信できませんでした。接続を確認してもう一度お試しください');
+  }
+  // HTML の 502 などは JSON ではない：エラー本文なしとして、下の「通信エラー <状態>」にまかせる
+  const text = await r.text().catch(() => '');
+  let b = null;
+  try {
+    b = text ? JSON.parse(text) : null;
+  } catch {}
+  if (!r.ok) throw new Error(b?.error || `通信エラー ${r.status}`);
+  // 200 でも本文が JSON でなければ（HTML など）失敗として扱う。本文なし（204 など）は空として返す
+  if (b === null && text) throw new Error(`通信エラー ${r.status}`);
+  return b ?? {};
 }
 function signedIn() {
   if (!account) throw new Error('札の保存・対戦の作成にはログインしてください');
@@ -283,7 +300,12 @@ function readData(file) {
 async function imageData(file) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 15_000_000)
     throw new Error('15MB以下のPNG/JPEG/WebPを選んでください');
-  const bitmap = await createImageBitmap(file);
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('画像を読み込めません。別の画像を選んでください');
+  }
   const c = document.createElement('canvas'),
     ratio = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
   c.width = Math.max(1, Math.round(bitmap.width * ratio));
@@ -345,8 +367,10 @@ $('audio-clear').onclick = () => {
 $('audio-preview').onclick = () => {
   if (edit().audio) {
     stopSound();
-    playback = new Audio(edit().audio);
-    playback.play().catch(error);
+    const preview = (playback = new Audio(edit().audio));
+    preview.play().catch(() => {
+      if (playback === preview) error(new Error('音声を再生できませんでした'));
+    });
   } else notice('音声を設定してください');
 };
 $('record').onclick = async () => {
@@ -360,11 +384,22 @@ $('record').onclick = async () => {
       throw new Error('録音にはHTTPSとマイク対応ブラウザが必要です');
     const gen = epoch,
       kana = selected;
-    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const micError = () =>
+      new Error('マイクを使えません。ブラウザのマイクの許可と接続を確認してください');
+    try {
+      recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      throw micError();
+    }
     guarded(gen);
     const chunks = [];
     const stream = recordStream;
-    const recording = new MediaRecorder(stream);
+    let recording;
+    try {
+      recording = new MediaRecorder(stream);
+    } catch {
+      throw micError();
+    }
     recorder = recording;
     recording.ondataavailable = (e) => chunks.push(e.data);
     recording.onstop = async () => {
@@ -485,9 +520,11 @@ async function listCloud(append = false) {
   if (!append) $('cloud-list').replaceChildren();
   libraryCursor = b.nextCursor;
   $('more-cloud').hidden = !libraryCursor;
+  let firstNew = null;
   for (const d of b.decks) {
     const row = document.createElement('div');
     row.className = 'deck-row';
+    row.dataset.deckId = d.id;
     const info = document.createElement('div');
     info.className = 'deck-info';
     const title = document.createElement('strong');
@@ -498,6 +535,8 @@ async function listCloud(append = false) {
     const load = document.createElement('button');
     load.className = 'quiet';
     load.textContent = '開く';
+    load.setAttribute('aria-label', `「${d.title}」を開く`);
+    firstNew ||= load;
     load.onclick = () =>
       act(async () => {
         if (!confirm('現在の編集中の内容を置き換えますか？')) return;
@@ -522,13 +561,17 @@ async function listCloud(append = false) {
     const del = document.createElement('button');
     del.className = 'quiet danger';
     del.textContent = '削除';
+    del.setAttribute('aria-label', `「${d.title}」を削除`);
     del.onclick = () =>
       act(async () => {
         if (
           !confirm(`「${d.title}」をクラウドから削除しますか？画像と音声は保存されたまま残ります。`)
         )
           return;
-        const gen = epoch;
+        const gen = epoch,
+          rows = [...$('cloud-list').children],
+          at = rows.indexOf(row),
+          neighbour = (rows[at + 1] || rows[at - 1])?.dataset.deckId;
         await api('/api/decks/' + d.id, {
           method: 'DELETE',
           headers: { 'If-Match': String(d.revision) },
@@ -540,10 +583,20 @@ async function listCloud(append = false) {
           renderDraft();
         }
         await listCloud();
+        notice('削除しました');
+        // 消えた行のボタンからフォーカスが落ちないよう、次の行（なければ前の行、なければ更新ボタン）へ移す
+        const next = neighbour
+          ? [...$('cloud-list').children]
+              .find((r) => r.dataset.deckId === neighbour)
+              ?.querySelector('button.danger')
+          : null;
+        (next || $('refresh-cloud')).focus();
       });
     row.append(info, load, del);
     $('cloud-list').append(row);
   }
+  // 「さらに読み込む」が最後のページで消えるときは、読み込んだ最初の行へフォーカスを移す
+  if (append && !libraryCursor && firstNew) firstNew.focus();
 }
 async function saveCloud(copy) {
   signedIn();
@@ -597,9 +650,16 @@ $('import').onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
     if (f.size > 15_000_000) throw new Error('ファイルが大きすぎます');
-    const b = JSON.parse(await f.text());
+    let b;
+    try {
+      b = JSON.parse(await f.text());
+    } catch {
+      throw new Error('かるたのファイルの形式が正しくありません');
+    }
     guarded(gen);
     if (
+      !b ||
+      typeof b !== 'object' ||
       !Array.isArray(b.cards) ||
       b.cards.length > 46 ||
       typeof b.title !== 'string' ||
@@ -609,6 +669,8 @@ $('import').onchange = async (e) => {
     const seen = new Set();
     for (const c of b.cards) {
       if (
+        !c ||
+        typeof c !== 'object' ||
         !KANA.includes(c.kana) ||
         seen.has(c.kana) ||
         typeof c.text !== 'string' ||
@@ -787,7 +849,7 @@ async function reconnectNow() {
   try {
     await resumeRoom(id);
   } catch (e) {
-    gameMessage(e.message);
+    gameMessage(errorText(e));
     error(e);
   } finally {
     resuming = false;
@@ -949,7 +1011,7 @@ async function probeRoom(id) {
     return;
   }
   if (r.status === 404 || r.status === 410) roomClosed(id, 'この対戦は終了しました');
-  else if (r.ok && (await r.json()).phase !== 'lobby')
+  else if (r.ok && (await r.json().catch(() => ({ phase: 'lobby' }))).phase !== 'lobby')
     roomClosed(id, 'この対戦はすでに始まっています');
 }
 function connectRoom(id, b) {
@@ -1088,10 +1150,10 @@ function syncMode() {
 $('mode').addEventListener('change', syncMode);
 syncMode();
 $('copy-invite').onclick = () =>
-  navigator.clipboard
-    .writeText($('invite').value)
+  Promise.resolve()
+    .then(() => navigator.clipboard.writeText($('invite').value))
     .then(() => notice('招待URLをコピーしました'))
-    .catch(error);
+    .catch(() => error(new Error('コピーできませんでした。URLを選択してコピーしてください')));
 function stopSound() {
   speechSynthesis.cancel();
   if (playback) {
@@ -1793,8 +1855,6 @@ function renderPlayers(b) {
         .find(Boolean);
   (next || $('players')).focus({ preventScroll: !next });
 }
-// 読み札のいちばん長い文（200字）の代わり。順位表に譲る量を札の文によらず決めるときに測る
-const LONGEST_READING = 'ながい よみふだの ぶんしょうを ためしに はかる '.repeat(9).slice(0, 200);
 // 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→さらに詰める→2列→2列で詰める」と段階を上げる。
 // 毎回いちばん読みやすい段階から測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
 function fitPlayers() {
@@ -1802,8 +1862,7 @@ function fitPlayers() {
     n = list.children.length,
     measure = document.body.classList.contains('stream-mode') && !$('game').hidden,
     big = measure && $('game').classList.contains('big-deck'),
-    game = $('game'),
-    text = $('prompt-text');
+    game = $('game');
   // 札が多い配信画面では、行の上下の余白を詰めない段階（詰める前・2列）を使わない。読み札の文の長さで
   // 詰めるかどうかを変えると、札ごとに順位表の位置と行の高さが変わってしまうので、画面の大きさと人数だけで段階が決まるようにする
   const steps = measure
@@ -1828,7 +1887,6 @@ function fitPlayers() {
   list.style.minHeight = '';
   list.style.marginTop = '';
   game.classList.remove('snug');
-  game.style.removeProperty('--yomi-give');
   let at = 0,
     room = 0;
   for (; at < steps.length; at++) {
@@ -1847,49 +1905,7 @@ function fitPlayers() {
   // 広げると、2列で入る高さに変わったところで読み札の文が急に小さくなる段差ができる
   if (steps[at].startsWith('three')) list.style.minHeight = room + 'px';
   if (fits()) return;
-  // いちばん詰めても入らないときは、読み札の文が14px以上で2行以上（または全文）見える間だけ、
-  // 読み札の欄の最低の高さを順位表に譲る（見ている人は順位表を送れない）。譲る量は文が14pxになるところまでにして、
-  // 高さが変わっても文の大きさが急に変わらないようにする。
-  // 譲る量は、いま出ている札ではなく、いちばん長い読み札（200字）で決める。札の文の長さで譲る量を変えると、
-  // 札ごとに順位表の位置や「もう一度聞く」を隠すかどうかが変わってしまう。いまの札の文は、決まった欄の中で大きさを合わせる
-  const need = Math.ceil(Math.max(list.scrollHeight - list.clientHeight, over())),
-    give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
-    ok = () => {
-      const cs = getComputedStyle(text),
-        lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
-      return (
-        parseFloat(cs.fontSize) >= 14 &&
-        (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
-      );
-    },
-    // 文の字の節（テキストノード）はそのままに中身だけを差し替えて測り、描く前に戻す（読み上げの欄には同じ文のまま届く）
-    node = text.childNodes.length === 1 && text.firstChild.nodeType === 3 ? text.firstChild : null,
-    shown = { data: node?.data, className: text.className, scrollTop: text.scrollTop };
-  if (node) {
-    node.data = LONGEST_READING;
-    text.className = 'len-l spaced';
-  }
-  let lo = 0,
-    hi = need;
-  if ((give(hi), ok())) lo = hi;
-  else
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if ((give(mid), ok())) lo = mid;
-      else hi = mid;
-    }
-  if (node) {
-    node.data = shown.data;
-    text.className = shown.className;
-  }
-  if (lo) give(lo);
-  else {
-    game.style.removeProperty('--yomi-give');
-    fitPrompt();
-  }
-  text.scrollTop = shown.scrollTop;
-  if (lo === need && fits()) return;
-  // それでも入らないとき（高さの低い窓で知らせと音声のクレジットが出ているときなど）は、「もう一度聞く」を見た目だけ隠し、
+  // いちばん詰めても入らないとき（高さの低い窓で知らせと音声のクレジットが出ているときなど）は、「もう一度聞く」を見た目だけ隠し、
   // 順位表をその場所まで上へ広げる（隠したボタンは押せない。配信をやめる（Esc）と戻る）。読み札の欄の大きさは変えないので、
   // 文の大きさは隠す前と同じまま（高さが1px変わって隠すかどうかが変わっても、文が急に大きく・小さくならない）
   const replay = $('replay');
