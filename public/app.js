@@ -54,8 +54,13 @@ function notice(message, sticky = false) {
   if (message && !sticky) noticeTimer = setTimeout(() => notice(''), 6000);
 }
 $('notice-close').onclick = () => notice('');
+const GENERIC_ERROR = 'エラーが発生しました。もう一度お試しください';
+// アプリが投げた Error（日本語の文）だけをそのまま見せる。ブラウザ由来の英語の例外は定型文にする
+function errorText(e) {
+  return e instanceof Error && e.constructor === Error && e.message ? e.message : GENERIC_ERROR;
+}
 function error(e) {
-  notice(e.message || String(e), true);
+  notice(errorText(e), true);
 }
 function key() {
   return `karuta-draft:${account || 'guest'}`;
@@ -143,9 +148,15 @@ async function api(path, { method = 'GET', data, raw, headers = {} } = {}) {
     throw new Error('通信できませんでした。接続を確認してもう一度お試しください');
   }
   // HTML の 502 などは JSON ではない：エラー本文なしとして、下の「通信エラー <状態>」にまかせる
-  const b = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(b.error || `通信エラー ${r.status}`);
-  return b;
+  const text = await r.text().catch(() => '');
+  let b = null;
+  try {
+    b = text ? JSON.parse(text) : null;
+  } catch {}
+  if (!r.ok) throw new Error(b?.error || `通信エラー ${r.status}`);
+  // 200 でも本文が JSON でなければ（HTML など）失敗として扱う。本文なし（204 など）は空として返す
+  if (b === null && text) throw new Error(`通信エラー ${r.status}`);
+  return b ?? {};
 }
 function signedIn() {
   if (!account) throw new Error('札の保存・対戦の作成にはログインしてください');
@@ -356,8 +367,10 @@ $('audio-clear').onclick = () => {
 $('audio-preview').onclick = () => {
   if (edit().audio) {
     stopSound();
-    playback = new Audio(edit().audio);
-    playback.play().catch(error);
+    const preview = (playback = new Audio(edit().audio));
+    preview.play().catch(() => {
+      if (playback === preview) error(new Error('音声を再生できませんでした'));
+    });
   } else notice('音声を設定してください');
 };
 $('record').onclick = async () => {
@@ -371,11 +384,22 @@ $('record').onclick = async () => {
       throw new Error('録音にはHTTPSとマイク対応ブラウザが必要です');
     const gen = epoch,
       kana = selected;
-    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const micError = () =>
+      new Error('マイクを使えません。ブラウザのマイクの許可と接続を確認してください');
+    try {
+      recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      throw micError();
+    }
     guarded(gen);
     const chunks = [];
     const stream = recordStream;
-    const recording = new MediaRecorder(stream);
+    let recording;
+    try {
+      recording = new MediaRecorder(stream);
+    } catch {
+      throw micError();
+    }
     recorder = recording;
     recording.ondataavailable = (e) => chunks.push(e.data);
     recording.onstop = async () => {
@@ -825,7 +849,7 @@ async function reconnectNow() {
   try {
     await resumeRoom(id);
   } catch (e) {
-    gameMessage(e.message);
+    gameMessage(errorText(e));
     error(e);
   } finally {
     resuming = false;
@@ -1126,10 +1150,10 @@ function syncMode() {
 $('mode').addEventListener('change', syncMode);
 syncMode();
 $('copy-invite').onclick = () =>
-  navigator.clipboard
-    .writeText($('invite').value)
+  Promise.resolve()
+    .then(() => navigator.clipboard.writeText($('invite').value))
     .then(() => notice('招待URLをコピーしました'))
-    .catch(error);
+    .catch(() => error(new Error('コピーできませんでした。URLを選択してコピーしてください')));
 function stopSound() {
   speechSynthesis.cancel();
   if (playback) {

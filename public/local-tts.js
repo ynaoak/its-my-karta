@@ -1,3 +1,4 @@
+const SYNTH_FAILED = '音声を生成できませんでした';
 let worker = null,
   rejectPending = null,
   timer = null,
@@ -14,8 +15,13 @@ export function cancelLocal() {
 export async function generateLocal(text, onProgress) {
   cancelLocal();
   const gen = generation;
-  const r = await fetch('/api/tts/config');
-  const config = await r.json();
+  let r, config;
+  try {
+    r = await fetch('/api/tts/config');
+    config = await r.json();
+  } catch {
+    throw new Error('通信できませんでした。接続を確認してもう一度お試しください');
+  }
   if (gen !== generation) throw new Error('音声生成を中止しました');
   if (!r.ok || !config.ready)
     throw new Error(config.message || config.error || 'WASM音声モデルが未設定です');
@@ -35,7 +41,7 @@ export async function generateLocal(text, onProgress) {
       if (data.type === 'progress') onProgress(data.message);
       if (data.type === 'error') {
         done();
-        reject(new Error(data.message));
+        reject(new Error(SYNTH_FAILED));
       }
       if (data.type === 'done') {
         done();
@@ -44,7 +50,7 @@ export async function generateLocal(text, onProgress) {
     };
     worker.onerror = (e) => {
       done();
-      reject(new Error(e.message || 'WASMの起動に失敗しました'));
+      reject(new Error('WASMの起動に失敗しました'));
     };
     worker.postMessage({ text });
   });

@@ -2264,6 +2264,62 @@ try {
   await shortGuest.close();
   await shortHost.close();
   checks++;
+  // ブラウザ由来の英語の例外が画面に出ない：マイク拒否・再生失敗・コピー失敗・想定外の例外
+  const errs = await page();
+  await errs.addInitScript(() => {
+    const denied = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: denied },
+      configurable: true,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: denied },
+      configurable: true,
+    });
+  });
+  await errs.goto(base);
+  await errs.locator('#login').click();
+  await errs.getByText('テスト利用者', { exact: true }).waitFor();
+  const noticeText = () => errs.locator('#notice-text');
+  await errs.getByText('この札の音声を設定する').click();
+  await errs.locator('#record').click();
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'マイクを使えません。ブラウザのマイクの許可と接続を確認してください' })
+    .waitFor();
+  assert.ok(!(await noticeText().innerText()).includes('Permission'));
+  await errs.locator('#audio-file').setInputFiles({
+    name: 'broken.mp3',
+    mimeType: 'audio/mpeg',
+    buffer: Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200, 7)]),
+  });
+  await errs.locator('#audio-state').filter({ hasNotText: '個別音声なし' }).waitFor();
+  await errs.locator('#audio-preview').click();
+  await errs.locator('#notice-text').filter({ hasText: '音声を再生できませんでした' }).waitFor();
+  assert.ok(!/[A-Za-z]{4}/.test(await noticeText().innerText()));
+  await errs.evaluate(() => document.getElementById('copy-invite').click());
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'コピーできませんでした。URLを選択してコピーしてください' })
+    .waitFor();
+  await errs.evaluate(() => {
+    Object.defineProperty(window.Clerk, 'session', {
+      get: () => ({
+        getToken: async () => {
+          throw new DOMException('The operation was aborted.', 'AbortError');
+        },
+      }),
+      configurable: true,
+    });
+  });
+  await errs.locator('#save-cloud').click();
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'エラーが発生しました。もう一度お試しください' })
+    .waitFor();
+  assert.ok(!(await noticeText().innerText()).includes('aborted'));
+  await errs.context().close();
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -2273,7 +2329,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, short stream leaderboard and URL expiry, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, short stream leaderboard and URL expiry, guest capture, paper print sheet and reader mode, responsive layout, Japanese-only error messages`,
   );
 } finally {
   await browser?.close();
