@@ -773,6 +773,16 @@ try {
       list.push({ ws, states });
     }
   };
+  // 札が読まれていて、時間切れまで3秒以上ある最新の状態を待つ（時間切れの直後に札を取りにいって、
+  // 次の札までの間（札のない状態）に当たらないようにする）
+  const liveCard = async (bot) => {
+    for (let i = 0; i < 500; i++) {
+      const s = bot.states.at(-1);
+      if (s?.prompt && s.cardTimeoutAt - Date.now() > 3000) return s;
+      await big.waitForTimeout(100);
+    }
+    assert.fail('no live card');
+  };
   const addBots = async (n) => {
     await joinBots(bigRoom.id, n, bigBots);
     await big.locator('#players .player').nth(bigBots.length).waitFor();
@@ -1093,7 +1103,7 @@ try {
     [false, true],
   );
   {
-    const now = bigBots[1].states.at(-1);
+    const now = await liveCard(bigBots[1]);
     bigBots[1].ws.send(
       JSON.stringify({
         type: 'tap',
@@ -1415,7 +1425,7 @@ try {
       assert.equal(seen.size, 1, `${width}x${height} credit=${!!credit} ${[...seen]}`);
     }
   // 順位表が入りきらない低い窓（1920x440、音声のクレジットと3行の知らせが出ている1280x515）でも、短い札と長い札とで
-  // 順位表の位置と「もう一度聞く」を隠すかどうかは変わらない（譲る量を札の文の長さで変えない）
+  // 順位表の位置と「もう一度聞く」を隠すかどうかは変わらない（隠すかどうかを札の文の長さで変えない）
   for (const [width, height, noted] of [
     [1920, 440, false],
     [1280, 515, true],
@@ -1445,6 +1455,31 @@ try {
       }
     }
     assert.deepEqual(seen[100], seen[10], `${width}x${height} note=${noted}`);
+    // はかり直しても（窓の大きさが変わっても）、読み札の文の中で選んだ範囲は外れない
+    assert.deepEqual(
+      await big.evaluate(() => {
+        const text = document.getElementById('prompt-text'),
+          range = document.createRange(),
+          sel = getSelection();
+        range.setStart(text.firstChild, 4);
+        range.setEnd(text.firstChild, 20);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const before = sel.toString();
+        dispatchEvent(new Event('resize'));
+        const after = [
+          document.getElementById('game').classList.contains('snug'),
+          sel.toString() === before,
+          sel.anchorNode === text.firstChild,
+          sel.anchorOffset,
+          sel.focusOffset,
+        ];
+        sel.removeAllRanges();
+        return after;
+      }),
+      [true, true, true, 4, 20],
+      `${width}x${height} note=${noted}`,
+    );
   }
   await note('');
   await setCredit('');
@@ -1570,7 +1605,7 @@ try {
   const kickFor = big.locator('#players .kick').first();
   const kickId = await kickFor.evaluate((e) => e.closest('.player').dataset.id);
   await kickFor.focus();
-  const now = bigBots[0].states.at(-1);
+  const now = await liveCard(bigBots[0]);
   bigBots[0].ws.send(
     JSON.stringify({
       type: 'tap',
@@ -1602,9 +1637,7 @@ try {
   // アイコンのフォントがなくても、お手つき・切断の印は短い文字で、得点に重ならない
   // 退出させた人には状態が届かなくなるので、最新の人数（11人）を受け取っている人だけを使う
   const alive = bigBots.filter((b) => b.states.at(-1)?.players.length === 11);
-  let missed;
-  for (let i = 0; i < 200 && !(missed = alive[1].states.at(-1)).prompt; i++)
-    await big.waitForTimeout(50);
+  const missed = await liveCard(alive[1]);
   alive[1].ws.send(
     JSON.stringify({
       type: 'tap',
