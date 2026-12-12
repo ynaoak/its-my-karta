@@ -57,6 +57,10 @@ interface Room {
    * Wi-Fi): no new seats from them, but seated players keep playing and can resume.
    */
   restrictedClients?: string[];
+  /** Cards skipped in a row while nobody was connected (see EMPTY_SKIPS). */
+  emptySkips?: number;
+  /** No card is read until a player reconnects (everyone left mid-game). */
+  paused?: boolean;
   /** Removals per shared address; the second one bans the address. */
   sharedKicks?: Record<string, number>;
 }
@@ -85,6 +89,16 @@ export const IDLE_MS = 90_000;
 export const SWEEP_MS = 15_000;
 /** Pause between a take/skip and the next card. */
 const NEXT_CARD_MS = 1500;
+/**
+ * On start the room lives at least until the game can finish: the invite TTL only limits the
+ * lobby. Time mode: memorize + duration. Other modes: one card timeout per card, between
+ * MIN_PLAY_MS and MAX_PLAY_MS (bounded, so a room never lives forever).
+ */
+const MIN_PLAY_MS = 30 * 60_000;
+const MAX_PLAY_MS = 2 * 60 * 60_000;
+const EXPIRY_MARGIN_MS = 2 * 60_000;
+/** After this many cards in a row go unread by anyone (nobody connected), reading pauses. */
+const EMPTY_SKIPS = 2;
 /** Lobby seats whose socket dropped stay this long (and survive the game start) for a resume. */
 const SEAT_GRACE_MS = 60_000;
 /** A /join that never opened a WebSocket holds its seat only this long. */
@@ -110,7 +124,8 @@ export function cleanName(raw: unknown) {
   if (typeof raw !== 'string' || raw.length > 200) throw new HttpError(400, '名前は1〜20文字です');
   const name = stripInvisible(
     // Decompose first so precomposed letters count their marks, then cap and recompose.
-    raw.normalize('NFKD'),
+    // Crowns are dropped: the host is marked with one, and a guest must not look like the host.
+    raw.normalize('NFKD').replace(CROWNS, ''),
   )
     .replace(/(\p{M}{2})\p{M}+/gu, '$1')
     // Marks with no letter to sit on (start, or after a space: 「゛」 decomposes to space + mark).
@@ -128,6 +143,8 @@ export function cleanName(raw: unknown) {
   assert([...capped].length <= NAME_MAX_CODE_POINTS, '名前が長すぎます。短くしてください');
   return capped;
 }
+/** ♔♕♚♛ and 👑 with a skin tone (a variation selector left behind is stripped later). */
+const CROWNS = /[\u2654\u2655\u265A\u265B\u{1F451}][\u{1F3FB}-\u{1F3FF}]?/gu;
 const GRAPHEME_MAX = 10;
 const NAME_MAX_CODE_POINTS = 60;
 function capGrapheme(g: string) {
@@ -264,6 +281,10 @@ export class KarutaRoom extends DurableObject<Env> {
       deadline: r.deadline,
       gameEnd: r.gameEnd,
       expires: r.expires,
+      /** When the room closes (ms epoch): the invite TTL in the lobby, extended on start. */
+      expiresAt: r.expires,
+      /** Everyone left mid-game: no card is read until someone comes back. */
+      paused: !!r.paused,
       serverNow: Date.now(),
       nextAt: r.nextAt,
       prompt: r.current
@@ -328,7 +349,11 @@ export class KarutaRoom extends DurableObject<Env> {
     r.lastSkip = { card: r.current, round: r.round, reason, at: now };
     r.current = undefined;
     r.readAt = undefined;
-    r.nextAt = now + NEXT_CARD_MS;
+    // Nobody is here to hear the cards: stop reading after EMPTY_SKIPS in a row, until a
+    // player reconnects (/ws), instead of cycling the deck in an empty room.
+    r.emptySkips = r.players.some((x) => x.connected) ? 0 : (r.emptySkips ?? 0) + 1;
+    r.paused = r.emptySkips >= EMPTY_SKIPS;
+    r.nextAt = r.paused ? 0 : now + NEXT_CARD_MS;
   }
   /** Last sign of life from a socket's client: a message, an auto-answered ping, or the accept. */
   private lastSeen(ws: WebSocket) {
@@ -601,6 +626,12 @@ export class KarutaRoom extends DurableObject<Env> {
           p.connected = true;
           p.ticket = '';
           p.conn = crypto.randomUUID();
+          if (r.paused) {
+            // Someone is back: carry on reading.
+            r.paused = false;
+            r.emptySkips = 0;
+            if (r.phase === 'play' && !r.current) r.nextAt = Date.now() + NEXT_CARD_MS;
+          }
           const pair = new WebSocketPair();
           this.ctx.acceptWebSocket(pair[1]);
           pair[1].serializeAttachment({
@@ -610,6 +641,7 @@ export class KarutaRoom extends DurableObject<Env> {
             seen: Date.now(),
           } satisfies Attachment);
           await this.save();
+          await this.schedule();
           this.broadcast();
           return new Response(null, { status: 101, webSocket: pair[0] });
         }
@@ -654,7 +686,15 @@ export class KarutaRoom extends DurableObject<Env> {
               x.connected || x.host || (!!x.conn && !!x.resume && now - x.joined < SEAT_GRACE_MS),
           );
           r.phase = 'memorize';
-          r.deadline = Date.now() + r.rules.memorizeSeconds * 1000;
+          r.deadline = now + r.rules.memorizeSeconds * 1000;
+          const play =
+            r.rules.mode === 'time'
+              ? r.rules.durationSeconds * 1000
+              : Math.min(
+                  MAX_PLAY_MS,
+                  Math.max(MIN_PLAY_MS, r.cards.length * (CARD_TIMEOUT_MS + NEXT_CARD_MS)),
+                );
+          r.expires = Math.max(r.expires, r.deadline + play + EXPIRY_MARGIN_MS);
           r.lastTake = undefined;
           await this.advance();
         } else if (b.type === 'kick') {

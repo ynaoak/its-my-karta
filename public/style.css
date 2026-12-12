@@ -2008,8 +2008,8 @@ body.stream-mode {
 .stream-mode #game.big-deck .players[data-count='many'] .score {
   font-size: clamp(13px, 1vw, 20px);
 }
-/* 9人以上は2列にして、12人でも全員が画面に入るようにする */
-.stream-mode #game.big-deck .players.two-col {
+/* 詰めても入らないときは2列にして、12人でも全員が画面に入るようにする（札の数によらない） */
+.stream-mode #game .players.two-col[data-count] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(var(--rows, 6), auto);
@@ -2017,16 +2017,20 @@ body.stream-mode {
   align-content: start;
   gap: 3px 4px;
 }
-.stream-mode #game.big-deck .players.two-col .player {
+.stream-mode #game .players.two-col[data-count] .player {
   gap: 4px;
   padding: 2px 4px;
   border-width: 1px 1px 1px clamp(4px, 0.4vw, 8px);
+  font-size: clamp(12px, 0.9vw, 18px);
 }
-.stream-mode #game.big-deck .players.two-col .chip {
+.stream-mode #game .players.two-col[data-count] .score {
+  font-size: clamp(13px, 1vw, 20px);
+}
+.stream-mode #game .players.two-col[data-count] .chip {
   box-shadow: none;
 }
 /* 2列のときは「枚」を読み上げだけに残し、名前の幅をとる */
-.stream-mode #game.big-deck .players.two-col .unit {
+.stream-mode #game .players.two-col[data-count] .unit {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2034,25 +2038,25 @@ body.stream-mode {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.stream-mode #game.big-deck .players.two-col.hosting .player {
+.stream-mode #game .players.two-col[data-count].hosting .player {
   grid-template-columns: auto minmax(0, 1fr) auto 24px;
 }
 /* 1100px未満の2列は席の番号を外して名前の幅をとる（色の帯で見分けられる） */
 @media (max-width: 1099px) {
-  .stream-mode #game.big-deck .players.two-col .chip {
+  .stream-mode #game .players.two-col[data-count] .chip {
     display: none;
   }
-  .stream-mode #game.big-deck .players.two-col .player {
+  .stream-mode #game .players.two-col[data-count] .player {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .stream-mode #game.big-deck .players.two-col.hosting .player {
+  .stream-mode #game .players.two-col[data-count].hosting .player {
     grid-template-columns: minmax(0, 1fr) auto 24px;
   }
-  .stream-mode #game.big-deck .players.two-col .kick {
+  .stream-mode #game .players.two-col[data-count] .kick {
     grid-column: 3;
   }
   /* 名前の幅を残すため、主催者の印は見た目だけ外し、お手つき・切断の印は色の帯の上に重ねる */
-  .stream-mode #game.big-deck .players.two-col .crown {
+  .stream-mode #game .players.two-col[data-count] .crown {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2060,10 +2064,10 @@ body.stream-mode {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .stream-mode #game.big-deck .players.two-col .player:has(.lock-mark, .offline-mark) {
+  .stream-mode #game .players.two-col[data-count] .player:has(.lock-mark, .offline-mark) {
     border-left-width: 16px;
   }
-  .stream-mode #game.big-deck .players.two-col :is(.lock-mark, .offline-mark) {
+  .stream-mode #game .players.two-col[data-count] :is(.lock-mark, .offline-mark) {
     position: absolute;
     top: 50%;
     left: -15px;
@@ -2077,13 +2081,13 @@ body.stream-mode {
     transform: translateY(-50%);
   }
   .stream-mode
-    #game.big-deck
-    .players.two-col
+    #game
+    .players.two-col[data-count]
     :is(.lock-mark, .offline-mark)
     .material-symbols-outlined {
     font-size: 12px;
   }
-  .stream-mode:not(.icons-ready) #game.big-deck .players.two-col .lock-mark::before {
+  .stream-mode:not(.icons-ready) #game .players.two-col[data-count] .lock-mark::before {
     content: '手' / '';
   }
 }
@@ -2136,6 +2140,9 @@ body.stream-mode {
 .stream-mode #invite-row {
   grid-area: invite;
   margin: 0 0 clamp(8px, 0.8vw, 16px);
+}
+.stream-mode .expiry-hint {
+  font-size: clamp(13px, 1vw, 20px);
 }
 .stream-mode #invite {
   flex: 1;
@@ -2296,7 +2303,7 @@ body.stream-mode {
   white-space: nowrap;
 }
 /* 行を詰めていないときは、名前を2行まで折り返して読めるようにする */
-.stream-mode .players:not([data-count='many']) .pname {
+.stream-mode .players:not([data-count='many'], .one-line) .pname {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2600,6 +2607,16 @@ body:not(.stream-mode) #game.ended .players {
     top: auto;
     bottom: 16px;
   }
+}
+
+/* 待機中に招待URLの期限が近いときの知らせ（スタートの上の行） */
+.expiry-hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--red);
+  font-size: 13px;
+  font-weight: 700;
+  word-break: auto-phrase;
 }
 
 /* ---- お手つき中 ---- */

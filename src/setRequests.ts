@@ -1,5 +1,5 @@
 import { body, json, assert, readLimited, HttpError, type Env } from './types';
-import { hashHex, insertIfUnder } from './rateLimit';
+import { clientIp, hashHex, insertIfUnder } from './rateLimit';
 import { securityHeaders, noindexRewriter } from './seo';
 
 const PLANS = ['set', 'speaker', 'undecided'];
@@ -76,7 +76,8 @@ export async function cleanupHits(db: D1Database, now = Date.now()) {
 }
 
 async function recordHit(req: Request, env: Env, now: number) {
-  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  // IPv6 by /64, so rotating addresses inside one allocation counts as one client.
+  const ip = clientIp(req);
   const key = await hashHex(ip + ':' + new Date(now).toISOString().slice(0, 10), env.RATE_SALT);
   await cleanupHits(env.DB, now);
   // Counted and recorded in one statement; a rejected request writes nothing.

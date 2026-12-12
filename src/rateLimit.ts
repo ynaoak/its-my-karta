@@ -7,6 +7,8 @@ export const LIMITS = {
   upload: { max: 200, windowMs: 10 * 60_000, message: 'アップロードが多すぎます' },
   voicevox: { max: 120, windowMs: 10 * 60_000, message: '音声の生成が多すぎます' },
   join: { max: 20, windowMs: 60_000, message: '参加の操作が多すぎます' },
+  // Saving a deck (new or update) is a button press, never an autosave.
+  decks: { max: 60, windowMs: 10 * 60_000, message: 'かるたの保存が多すぎます' },
 } as const;
 
 /**

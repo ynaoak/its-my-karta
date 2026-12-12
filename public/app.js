@@ -25,7 +25,8 @@ let socket = null,
   libraryCursor = null,
   voices = [];
 let noticeTimer = null,
-  hostNoteTimer = 0;
+  hostNoteTimer = 0,
+  expiryNote = '';
 // 対戦欄の文言の行に書く（主催者あての知らせを上書きしたら、その知らせの扱いをやめる）
 function gameMessage(message) {
   clearTimeout(hostNoteTimer);
@@ -1608,7 +1609,14 @@ function fitPrompt() {
   text.style.fontSize = lo + 'px';
   scrollable();
 }
-new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
+// 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
+const promptObserver = new ResizeObserver(() => fitPrompt());
+promptObserver.observe($('yomi-flip'));
+promptObserver.observe($('prompt-text'));
+// Webフォントが読み込まれると文字の幅が変わるので、読み札と順位表を合わせ直す
+const refit = () => (fitPrompt(), fitPlayers());
+document.fonts?.addEventListener?.('loadingdone', refit);
+document.fonts?.ready.then(refit);
 // スマホでは読み札が上に貼りつくので、キーボードで移った札がその下に隠れないよう高さぶん空ける
 new ResizeObserver(() => {
   const yomi = $('yomi-flip').closest('.yomi');
@@ -1705,23 +1713,27 @@ function renderPlayers(b) {
         .find(Boolean);
   (next || $('players')).focus({ preventScroll: !next });
 }
-// 札が多い配信画面では、順位表が枠からはみ出す間だけ「ふつう→詰める→2列」と段階を上げる。
-// 毎回ふつうから測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
+// 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→2列」と段階を上げる。
+// 毎回いちばん読みやすい段階から測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
 function fitPlayers() {
   const list = $('players'),
     n = list.children.length,
-    measure =
-      document.body.classList.contains('stream-mode') &&
-      $('game').classList.contains('big-deck') &&
-      !$('game').hidden;
-  const steps = measure ? ['', 'many', 'two'] : [n > 8 ? 'many' : ''];
+    measure = document.body.classList.contains('stream-mode') && !$('game').hidden;
+  const steps = measure ? ['', 'line', 'many', 'two'] : [n > 8 ? 'many' : ''];
   for (const step of steps) {
-    list.dataset.count = step && 'many';
+    list.dataset.count = step === 'many' || step === 'two' ? 'many' : '';
+    list.classList.toggle('one-line', step === 'line');
     list.classList.toggle('two-col', step === 'two');
     if (!measure || list.scrollHeight <= list.clientHeight + 1) break;
   }
 }
 addEventListener('resize', fitPlayers);
+// 期限の知らせや文言の行が出るなどして順位表の枠の高さが変わったときも、次の描画の前にはかり直す
+let playersFrame = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(playersFrame);
+  playersFrame = requestAnimationFrame(fitPlayers);
+}).observe($('players'));
 // お手つきの印は名前の前に置く（行の幅や色の帯は変えない）
 function syncLocks(b) {
   for (const el of $('players').children) {
@@ -2105,6 +2117,8 @@ function renderGame(b) {
   if (!holdPlayers) renderPlayers(b);
   // 読み札が変わったらお手つきの印はすぐ外す（得点の並べ替えを待たない）
   syncLocks(b);
+  // 場面が変わると招待URLの行が消えるなどして順位表の高さが変わるので、毎回はかり直す
+  fitPlayers();
   if (fresh) {
     // 主催者あての知らせは、8秒か場面が変わるまで残す
     if (lastRound !== b.round && !$('game-message').dataset.note) setText('game-message', '');
@@ -2196,11 +2210,21 @@ setInterval(() => {
   if (!game) return;
   if (roomId && game.phase !== 'ended' && socket?.readyState !== 1)
     setConnectionState(socket && socket.readyState === 0 ? 'reconnecting' : 'closed');
+  // 招待URLの期限（対戦を始めると、対戦の終わりまでのびる）。期限が来ると対戦はそこで終わる
   const now = Date.now() + clockSkew,
-    end = game.phase === 'memorize' ? game.deadline : game.gameEnd || game.expires;
+    expiry = game.expiresAt ?? game.expires,
+    left = expiry - now,
+    running = game.phase === 'memorize' || game.phase === 'play',
+    soon = running && left > 0 && left <= 120000,
+    end =
+      game.phase === 'memorize'
+        ? game.deadline
+        : game.phase === 'play'
+          ? Math.min(game.gameEnd || Infinity, expiry || Infinity)
+          : expiry;
   const seconds = Math.max(0, Math.ceil((end - now) / 1000));
-  // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す
-  const clock = game.phase === 'memorize' || (game.phase === 'play' && game.gameEnd);
+  // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す。期限が先に来そうなら残り時間に切り替える
+  const clock = game.phase === 'memorize' || (game.phase === 'play' && (game.gameEnd || soon));
   $('timer').classList.toggle('wide-text', !clock && game.phase !== 'ended');
   setText(
     'timer',
@@ -2212,6 +2236,24 @@ setInterval(() => {
           ? `残り ${game.board.length - game.taken.length}枚`
           : `招待URLはあと${Math.ceil(seconds / 60)}分有効`,
   );
+  // 期限の2分前からは、対戦が途中で終わることを文言の行で知らせる。
+  // 分が変わったときは上書きし、ほかの知らせで消えたあとは空いたときに出し直す
+  const msg = $('game-message'),
+    warn = soon
+      ? `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限になると対戦が終わります`
+      : '';
+  if (warn !== expiryNote ? warn || msg.textContent === expiryNote : warn && !msg.textContent)
+    gameMessage(warn);
+  expiryNote = warn;
+  // 待機中に期限が近いときは、スタートの近くに書いておく
+  const hint =
+    game.phase === 'lobby' && left > 0 && left <= 600000
+      ? game.players.find((p) => p.id === playerId)?.host
+        ? `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限までにスタートすると、対戦の終わりまで期限がのびます`
+        : `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限までにスタートしないと、この部屋は使えなくなります`
+      : '';
+  setText('expiry-hint', hint);
+  $('expiry-hint').hidden = !hint;
   setText('yomi-count', game.phase === 'memorize' ? String(seconds) : '');
 }, 250);
 $('voicevox').onchange = () => {

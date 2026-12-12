@@ -123,5 +123,5 @@ D はハードの責任を負うため、自社で作らない。音声書き込
 
 - 登録データは次のコマンドで確認する。`npx wrangler d1 execute its-my-karta-db --remote --command "SELECT plan, sets, use_case, created_at FROM set_requests ORDER BY created_at DESC LIMIT 50"`
 - 削除依頼には `DELETE FROM set_requests WHERE email = ?` を実行する
-- `RATE_SALT` は事前登録だけでなく、対戦への参加（IPごと）と、対戦作成・アップロード・VOICEVOX生成（利用者IDごと）のレート制限、退出させた参加者の通信元・アカウントの記録にも使う。どれもHMAC-SHA-256の値だけを保存する。設定は `npx wrangler secret put RATE_SALT`（ランダムな長い文字列）。未設定でも動くが、設定を推奨。レート制限の記録は毎時のcron（`scheduled`）と事前登録の送信時に、24時間より古いものを削除する。退出者の記録は対戦の保存データと一緒に消える
+- `RATE_SALT` は事前登録だけでなく、対戦への参加（IPごと）と、対戦作成・アップロード・VOICEVOX生成・かるたの保存（利用者IDごと）のレート制限、退出させた参加者の通信元・アカウントの記録にも使う。どれもHMAC-SHA-256の値だけを保存する。設定は `npx wrangler secret put RATE_SALT`（ランダムな長い文字列）。未設定でも動くが、設定を推奨。レート制限の記録は毎時のcron（`scheduled`）と事前登録の送信時に、24時間より古いものを削除する。退出者の記録は対戦の保存データと一緒に消える
 - 本番に反映するには `npm run db:migrate:remote` で `migrations/0002_set_requests.sql` を適用する

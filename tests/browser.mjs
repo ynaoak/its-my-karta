@@ -1207,6 +1207,137 @@ try {
   }
   for (const ws of smallBots) if (ws.readyState === 1) ws.close();
   checks++;
+  // 低い配信画面（960x540）・札10枚・長い名前の8人でも、待機中と対戦中の両方で全員の行が順位表の枠に入る。
+  // 主催者の画面と参加者の画面の両方。1280x720では名前の2行の折り返しを保つ
+  const shortRoom = await (
+    await api('/api/rooms', {
+      method: 'POST',
+      data: { cards: bigCards.slice(0, 10), rules: { mode: 'all', memorizeSeconds: 0 }, ttl: 300 },
+    })
+  ).json();
+  const shortHost = await page();
+  // 招待URLの期限を短く見せかけるため、届いた状態の expiresAt だけを書き換えられるようにする
+  await shortHost.addInitScript(() => {
+    const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+    Object.defineProperty(MessageEvent.prototype, 'data', {
+      get() {
+        const d = data.get.call(this);
+        if (!window.__expiresIn || typeof d !== 'string' || !d.includes('"state"')) return d;
+        const b = JSON.parse(d);
+        window.__expiresAt ??= b.serverNow + window.__expiresIn;
+        return JSON.stringify({ ...b, expiresAt: window.__expiresAt });
+      },
+    });
+  });
+  await shortHost.setViewportSize({ width: 960, height: 540 });
+  await shortHost.goto(`${base}/?room=${shortRoom.id}&view=stream`);
+  await shortHost.locator('#login').click();
+  await shortHost.getByText('テスト利用者', { exact: true }).waitFor();
+  await shortHost.locator('#player-name').fill('はいしんしゃ');
+  await shortHost.locator('#join-room').click();
+  await shortHost.locator('#start-game').waitFor({ state: 'visible' });
+  if (!(await shortHost.evaluate(() => document.body.classList.contains('stream-mode'))))
+    await shortHost.locator('#stream-toggle').click();
+  // 待機中に期限まで10分を切っているときは、スタートの近くに知らせる（スタートの説明にもなる）
+  await shortHost.locator('#expiry-hint').filter({ hasText: '招待URLの期限まであと5分' }).waitFor();
+  assert.equal(
+    await shortHost.evaluate(() =>
+      document.getElementById('start-game').getAttribute('aria-describedby'),
+    ),
+    'expiry-hint',
+  );
+  const shortBots = [];
+  for (const name of [
+    'ゲーム実況のみっちゃん',
+    'あいうえおかきくけこさしすせそたちつてと',
+    'ABCDEFGHIJKLMNOPQRST',
+    '山田花子（配信見てます）',
+    'ゆうたのおとうさん',
+    'はなこちゃんです',
+  ]) {
+    const j = await (
+      await api(`/api/rooms/${shortRoom.id}/join`, { method: 'POST', data: { name }, user: null })
+    ).json();
+    const r = await mf.dispatchFetch(
+      `https://karta.test/api/rooms/${shortRoom.id}/ws?ticket=${j.ticket}`,
+      { headers: { Upgrade: 'websocket' } },
+    );
+    r.webSocket.accept();
+    shortBots.push(r.webSocket);
+  }
+  const shortGuest = await page();
+  await shortGuest.setViewportSize({ width: 960, height: 540 });
+  await shortGuest.goto(`${base}/?room=${shortRoom.id}&view=stream`);
+  await shortGuest.locator('#player-name').fill('みているひとのなまえ');
+  await shortGuest.locator('#join-room').click();
+  for (const p of [shortHost, shortGuest]) await p.locator('#players .player').nth(7).waitFor();
+  const allRows = (p) =>
+    p.evaluate(() => {
+      const list = document.getElementById('players'),
+        box = list.getBoundingClientRect();
+      return {
+        n: list.children.length,
+        all: [...list.children].every((e) => {
+          const r = e.getBoundingClientRect();
+          return r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.bottom <= innerHeight + 1;
+        }),
+        scroll: list.scrollHeight <= list.clientHeight + 1,
+      };
+    });
+  for (const p of [shortHost, shortGuest]) {
+    if (!(await p.evaluate(() => document.body.classList.contains('stream-mode'))))
+      await p.locator('#stream-toggle').click();
+    await p.waitForTimeout(200);
+    assert.deepEqual(await allRows(p), { n: 8, all: true, scroll: true }, 'lobby 960x540');
+  }
+  // 対戦中は、期限が2分を切ったら文言の行で知らせ、残り時間を出す（ここでは期限を90秒後に見せかける）
+  await shortHost.evaluate(() => (window.__expiresIn = 90000));
+  await shortHost.locator('#start-game').click();
+  await shortHost.locator('#yomi-flip:not(.is-back)').waitFor();
+  await shortHost
+    .locator('#game-message')
+    .filter({ hasText: '招待URLの期限まであと2分です。期限になると対戦が終わります' })
+    .waitFor();
+  assert.match(await shortHost.locator('#timer').textContent(), /^[01]:\d\d$/);
+  assert.equal(await shortHost.locator('#expiry-hint').isHidden(), true);
+  await shortGuest.locator('#yomi-flip:not(.is-back)').waitFor();
+  for (const p of [shortHost, shortGuest]) {
+    await p.waitForTimeout(200);
+    assert.deepEqual(await allRows(p), { n: 8, all: true, scroll: true }, 'play 960x540');
+  }
+  // 1280x720では名前を1行に詰めず、2行まで折り返す
+  for (const p of [shortHost, shortGuest]) {
+    await p.setViewportSize({ width: 1280, height: 720 });
+    await p.waitForTimeout(200);
+    assert.deepEqual(
+      await p.evaluate(() => {
+        const list = document.getElementById('players');
+        return [list.dataset.count, list.classList.contains('one-line')];
+      }),
+      ['', false],
+    );
+    assert.deepEqual(await allRows(p), { n: 8, all: true, scroll: true }, 'play 1280x720');
+  }
+  // Webフォントが読み込まれて文字の幅が変わったら、読み札を合わせ直す（文字幅を広げて読み込み完了を送る）
+  await shortGuest.evaluate(() => {
+    const s = document.createElement('style');
+    s.textContent = '#prompt-text { letter-spacing: 0.6em; }';
+    document.head.append(s);
+    document.fonts.dispatchEvent(new Event('loadingdone'));
+  });
+  await shortGuest.waitForTimeout(100);
+  assert.equal(
+    await shortGuest.evaluate(() => {
+      const f = document.querySelector('.yomi-front'),
+        t = document.getElementById('prompt-text');
+      return f.scrollHeight <= f.clientHeight + 1 && t.scrollHeight <= t.clientHeight + 1;
+    }),
+    true,
+  );
+  for (const ws of shortBots) if (ws.readyState === 1) ws.close();
+  await shortGuest.close();
+  await shortHost.close();
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -1216,7 +1347,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, short stream leaderboard and URL expiry, guest capture, paper print sheet and reader mode, responsive layout`,
   );
 } finally {
   await browser?.close();

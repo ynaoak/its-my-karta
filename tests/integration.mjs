@@ -60,6 +60,23 @@ try {
   const range = await api(audio, { headers: { Range: 'bytes=0-19' }, user: null });
   assert.equal(range.status, 206);
   assert.equal((await range.arrayBuffer()).byteLength, 20);
+  // Unsatisfiable (starts at or past the end): 416 with the size; malformed: the whole file.
+  for (const r of ['bytes=100-', 'bytes=500-600', 'bytes=-0']) {
+    const res = await api(audio, { headers: { Range: r }, user: null });
+    assert.equal(res.status, 416, r);
+    assert.equal(res.headers.get('Content-Range'), 'bytes */100');
+    await res.arrayBuffer();
+  }
+  for (const r of ['bytes=5-2', 'bytes=abc', 'bytes=0-1,4-5', 'items=0-1']) {
+    const res = await api(audio, { headers: { Range: r }, user: null });
+    assert.equal(res.status, 200, r);
+    assert.equal(res.headers.get('Content-Range'), null);
+    assert.equal((await res.arrayBuffer()).byteLength, 100);
+  }
+  const tail = await api(audio, { headers: { Range: 'bytes=90-500' }, user: null });
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get('Content-Range'), 'bytes 90-99/100');
+  assert.equal((await tail.arrayBuffer()).byteLength, 10);
   ok();
   const cards = [
     { kana: 'あ', text: 'あさのひかり', image, audio, credit: '録音テスト' },
@@ -89,6 +106,45 @@ try {
   const page2 = await json('/api/decks?cursor=' + encodeURIComponent(page.nextCursor));
   assert.equal(page2.decks.length, 2);
   assert.equal(new Set([...page.decks, ...page2.decks].map((x) => x.id)).size, 22);
+  ok();
+  // At most 200 saved decks per account (counted in the INSERT itself); deleting frees room.
+  const filler = db.prepare(
+    "INSERT INTO decks(id,owner_user_id,title,cards_json,created_at,updated_at) VALUES(?,'user_other','うめ','[]',1,1)",
+  );
+  await db.batch(Array.from({ length: 199 }, () => filler.bind(crypto.randomUUID())));
+  const lastDeck = await json('/api/decks', {
+    method: 'POST',
+    user: 'user_other',
+    data: { title: '200こめ', cards: [] },
+  });
+  const overCap = await api('/api/decks', {
+    method: 'POST',
+    user: 'user_other',
+    data: { title: '201こめ', cards: [] },
+  });
+  assert.equal(overCap.status, 409);
+  assert.match((await overCap.json()).error, /^保存できるかるたは200個までです/);
+  assert.equal(
+    (
+      await api('/api/decks/' + lastDeck.id, {
+        method: 'DELETE',
+        user: 'user_other',
+        headers: { 'If-Match': '1' },
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await api('/api/decks', {
+        method: 'POST',
+        user: 'user_other',
+        data: { title: 'あいた', cards: [] },
+      })
+    ).status,
+    201,
+  );
+  await db.prepare("DELETE FROM decks WHERE owner_user_id = 'user_other'").run();
   ok();
   assert.equal((await api('/api/rooms', { method: 'POST', user: null, data: {} })).status, 401);
   assert.equal(
@@ -251,6 +307,78 @@ try {
   await ns.get(ns.idFromString(exp.id)).fetch('https://room/__expiry');
   await new Promise((r) => setTimeout(r, 250));
   await gone(exp.id);
+  // The invite TTL only limits the lobby: on start the room is kept until the game can end.
+  // TTL 75 s, started 50 s in, 10-minute time game: it ends by time, not by expiry.
+  const uncounted = () =>
+    db
+      .prepare(
+        'UPDATE set_request_hits SET at = 0 WHERE rowid = (SELECT MAX(rowid) FROM set_request_hits)',
+      )
+      .run();
+  const long = await json('/api/rooms', {
+    method: 'POST',
+    data: { cards, rules: { mode: 'time', memorizeSeconds: 0, durationSeconds: 600 }, ttl: 75 },
+  });
+  await uncounted();
+  const longStub = ns.get(ns.idFromString(long.id));
+  const hl = await join(long.id, 'user_host', '長時間');
+  const lobbyExpires = hl.events.find((e) => e.type === 'state').expiresAt;
+  assert.ok(Math.abs(lobbyExpires - (Date.now() + 75_000)) < 5000, 'lobby: invite TTL');
+  await longStub.fetch('https://room/__expiry?in=25000');
+  const startedAt = Date.now();
+  hl.ws.send(JSON.stringify({ type: 'start' }));
+  const longPlay = await hl.wait((e) => e.type === 'state' && e.phase === 'play');
+  assert.ok(longPlay.expiresAt >= startedAt + 600_000, 'covers the whole game');
+  assert.ok(longPlay.expiresAt <= Date.now() + 600_000 + 3 * 60_000, 'bounded');
+  assert.equal(
+    (await (await longStub.fetch('https://room/__peek')).json()).expires,
+    longPlay.expiresAt,
+  );
+  await longStub.fetch('https://room/__time');
+  const longEnd = await hl.wait((e) => e.phase === 'ended');
+  assert.equal(longEnd.reason, 'time');
+  // Other modes: a bounded allowance (30 min to 2 h, one card timeout per card).
+  const allLong = await room();
+  await uncounted();
+  const ha = await join(allLong.id, 'user_host', '全部');
+  const allStart = Date.now();
+  ha.ws.send(JSON.stringify({ type: 'start' }));
+  const allPlay = await ha.wait((e) => e.type === 'state' && e.phase === 'play');
+  assert.ok(allPlay.expiresAt >= allStart + 30 * 60_000);
+  assert.ok(allPlay.expiresAt <= Date.now() + 2 * 60 * 60_000 + 3 * 60_000);
+  // Everyone leaves mid-game: after two unread cards in a row reading pauses (no cycling in an
+  // empty room); a player coming back resumes it.
+  const allStub = ns.get(ns.idFromString(allLong.id));
+  const peek = async () => (await allStub.fetch('https://room/__peek')).json();
+  const until = async (fn) => {
+    const end = Date.now() + 7000;
+    for (let v; Date.now() < end; await new Promise((r) => setTimeout(r, 30)))
+      if (fn((v = await peek()))) return v;
+    throw new Error('room state: ' + JSON.stringify(await peek()));
+  };
+  ha.ws.close(1000);
+  await until((v) => v.reading && v.round === 1);
+  await allStub.fetch('https://room/__cardTimeout');
+  await until((v) => v.reading && v.round === 2);
+  await allStub.fetch('https://room/__cardTimeout');
+  const paused = await until((v) => v.paused);
+  assert.equal(paused.reading, false);
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.deepEqual(await peek(), paused, 'no card is read while paused');
+  const haBack = await json(`/api/rooms/${allLong.id}/resume`, {
+    method: 'POST',
+    user: null,
+    data: { playerId: ha.id, resume: ha.resume },
+  });
+  const haWs = await api(`/api/rooms/${allLong.id}/ws?ticket=${haBack.ticket}`, {
+    user: null,
+    headers: { Upgrade: 'websocket' },
+  });
+  const ha2 = monitor(haWs.webSocket);
+  const unpaused = await ha2.wait((e) => e.type === 'state' && e.round === 3 && e.prompt);
+  assert.equal(unpaused.paused, false);
+  ha2.ws.send(JSON.stringify({ type: 'end' }));
+  await ha2.wait((e) => e.phase === 'ended');
   const end = await room(),
     he = await join(end.id, 'user_host', '終了');
   he.ws.send(JSON.stringify({ type: 'end' }));
@@ -659,6 +787,27 @@ try {
   for (let i = 0; i < 6; i++)
     assert.equal((await reg({ ...valid, email: 'bad-email' }, typo)).status, 400);
   assert.equal((await reg({ ...valid, email: 'after-typos@example.com' }, typo)).status, 201);
+  // IPv6 counts by /64: rotating addresses inside one allocation does not reset the limit.
+  const v6 = [];
+  for (let i = 1; i <= 12; i++)
+    v6.push(
+      (
+        await reg(
+          { ...valid, email: `v6-${i}@example.com` },
+          { 'CF-Connecting-IP': `2001:db8:5:5::${i.toString(16)}` },
+        )
+      ).status,
+    );
+  assert.deepEqual(v6, [201, 201, 201, 201, 201, ...Array(7).fill(429)]);
+  assert.equal(
+    (
+      await reg(
+        { ...valid, email: 'v6-other@example.com' },
+        { 'CF-Connecting-IP': '2001:db8:5:6::1' },
+      )
+    ).status,
+    201,
+  );
   const hits = (await db.prepare('SELECT key FROM set_request_hits').all()).results;
   assert.ok(hits.length >= 7);
   assert.ok(hits.every((h) => /^[a-f0-9]{64}$/.test(h.key)));
@@ -888,6 +1037,11 @@ try {
     assert.equal((await emojiJoin(lone)).status, 400, JSON.stringify(lone));
   assert.equal(await emojiName('なㅤま⠀え­'), 'なまえ');
   assert.equal((await emojiJoin(jp.repeat(21))).status, 400);
+  // Crowns mark the host: a guest cannot put one in a name (anywhere, with any VS16/skin tone).
+  assert.equal(await emojiName('♛しゅさい'), 'しゅさい');
+  assert.equal(await emojiName('\u{1F451}\uFE0Fおう♔さま♚♕'), 'おうさま');
+  assert.equal(await emojiName('ゆう\u{1F451}\u{1F3FD}'), 'ゆう');
+  assert.equal((await emojiJoin('♛ \u{1F451}')).status, 400);
   emojiHost.ws.send(JSON.stringify({ type: 'end' }));
   await emojiHost.wait((e) => e.phase === 'ended');
   ok();
@@ -1216,8 +1370,10 @@ try {
   for (let i = 0; i < 5; i++) assert.equal((await joinIp({ ...sameIp })).status, 429);
   assert.equal(await hitRows(), rowsAtLimit);
   ok();
-  // Per-user limits on writes: rooms 20 / 10 min, uploads 200 / 10 min, VOICEVOX 120 / 10 min.
+  // Per-user limits on writes: rooms 20 / 10 min, uploads 200 / 10 min, VOICEVOX 120 / 10 min,
+  // deck saves 60 / 10 min.
   for (const [path, max, message] of [
+    ['/api/decks', 60, 'かるたの保存が多すぎます'],
     ['/api/rooms', 20, '対戦の作成が多すぎます'],
     ['/api/upload/image', 200, 'アップロードが多すぎます'],
     ['/api/voicevox/generate', 120, '音声の生成が多すぎます'],

@@ -448,10 +448,12 @@
             ><button id="reveal-invite" class="quiet invite-reveal" aria-pressed="false">
               URLを表示
             </button>
+            <p id="expiry-hint" class="expiry-hint" hidden></p>
           </div>
           <div class="inline game-controls">
             <span class="stream-brand" aria-hidden="true">わたしのかるた</span
-            ><button id="start-game" class="primary" hidden>対戦スタート</button
+            ><button id="start-game" class="primary" aria-describedby="expiry-hint" hidden>
+              対戦スタート</button
             ><button id="end-game" class="quiet danger" hidden>対戦を終了</button
             ><button id="enable-sound" class="quiet">音声を有効にする</button>
             <details id="game-settings" class="game-settings">

@@ -36,8 +36,34 @@ export async function upload(req: Request, env: Env, kind: string) {
 }
 export async function serve(req: Request, env: Env, key: string) {
   assert(/^(image|audio)\/[a-f0-9]{64}$/.test(key), 'ファイルがありません', 404);
-  const obj = await env.MEDIA.get(key, { range: req.headers, onlyIf: req.headers });
+  // One well-formed byte range is passed on; a malformed or multi-range header is ignored
+  // (200 with the whole file), as RFC 9110 allows.
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('Range')?.trim() ?? '');
+  const start = m?.[1] ? Number(m[1]) : undefined;
+  const valid =
+    !!m &&
+    (m[1] !== '' || m[2] !== '') &&
+    (start === undefined || m[2] === '' || Number(m[2]) >= start);
+  const headers0 = new Headers(req.headers);
+  if (!valid) headers0.delete('Range');
+  const obj = await env.MEDIA.get(key, { range: headers0, onlyIf: headers0 });
   assert(obj, 'ファイルがありません', 404);
+  // Starts at or past the end (or asks for the last 0 bytes): 416 with the real size.
+  if (
+    valid &&
+    'body' in obj &&
+    ((start ?? 0) >= obj.size || (start === undefined && Number(m![2]) === 0))
+  ) {
+    await obj.body.cancel();
+    return new Response(null, {
+      status: 416,
+      headers: {
+        'Content-Range': `bytes */${obj.size}`,
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    });
+  }
   const headers = new Headers({
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
@@ -51,7 +77,7 @@ export async function serve(req: Request, env: Env, key: string) {
       headers,
     });
   let status = 200;
-  if (req.headers.has('Range') && obj.range && 'offset' in obj.range) {
+  if (valid && obj.range && 'offset' in obj.range) {
     const n = obj.range.length!;
     headers.set(
       'Content-Range',

@@ -17,9 +17,20 @@ export class KarutaRoom extends Base {
         restricted: r.restrictedClients?.length ?? 0,
       });
     }
+    if (path === '/__peek') {
+      const r = this.room ?? (await this.ctx.storage.get('room'));
+      return Response.json({
+        phase: r.phase,
+        paused: !!r.paused,
+        round: r.round,
+        reading: !!r.current,
+        expires: r.expires,
+      });
+    }
     if (path === '/__expiry') {
+      // The room expires in ?in ms (default 80).
       const r = await this.ctx.storage.get('room');
-      r.expires = Date.now() + 80;
+      r.expires = Date.now() + Number(new URL(req.url).searchParams.get('in') ?? 80);
       this.room = r;
       await this.ctx.storage.put('room', r);
       await this.ctx.storage.setAlarm(r.expires);
