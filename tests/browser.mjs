@@ -17,12 +17,12 @@ try {
     args: ['--no-sandbox'],
   });
   const errors = [];
-  async function page() {
+  async function page(token = tokens.user_host) {
     const context = await browser.newContext();
     const p = await context.newPage();
     p.on('pageerror', (e) => errors.push(e.message));
     p.on('dialog', (d) => d.accept());
-    await installClerkFixture(p, tokens.user_host);
+    await installClerkFixture(p, token);
     await p.route('https://fonts.googleapis.com/**', (r) => r.abort());
     return p;
   }
@@ -76,6 +76,135 @@ try {
   assert.equal(await host.locator('#deck-title').inputValue(), '競合でも保持する編集');
   await host.locator('#copy-cloud').click();
   await host.locator('#notice').filter({ hasText: 'クラウドに保存しました' }).waitFor();
+  checks++;
+  // Network failures, HTML error pages and bad files all surface Japanese messages, never raw errors.
+  {
+    const notice = (p) => p.locator('#notice-text');
+    const failing = await page();
+    await failing.goto(base);
+    await failing.locator('#login').click();
+    await failing.getByText('テスト利用者', { exact: true }).waitFor();
+    await failing.locator('#demo').click();
+    await failing.route('**/api/decks', (r) => r.abort('connectionfailed'));
+    await failing.locator('#save-cloud').click();
+    await notice(failing)
+      .filter({ hasText: '通信できませんでした。接続を確認してもう一度お試しください' })
+      .waitFor();
+    assert.doesNotMatch(await notice(failing).innerText(), /Failed to fetch/);
+    await failing.unroute('**/api/decks');
+    await failing.route('**/api/decks', (r) =>
+      r.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: '<html><body>Bad Gateway</body></html>',
+      }),
+    );
+    await failing.locator('#save-cloud').click();
+    await notice(failing).filter({ hasText: '通信エラー 502' }).waitFor();
+    assert.doesNotMatch(await notice(failing).innerText(), /Unexpected token|JSON/);
+    await failing.unroute('**/api/decks');
+    // Import: not JSON, null, and a card that is null.
+    for (const text of ['これはJSONではありません', 'null', '{"title":"x","cards":[null]}']) {
+      await failing.locator('#import').setInputFiles({
+        name: 'karuta.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(text),
+      });
+      await notice(failing)
+        .filter({ hasText: /^(かるたのファイルの形式が正しくありません|札の形式が不正です)$/ })
+        .waitFor();
+      await failing.evaluate(() => document.getElementById('notice-close').click());
+      await notice(failing).filter({ hasText: /^$/ }).waitFor({ state: 'attached' });
+    }
+    await failing.locator('#image-file').setInputFiles({
+      name: 'broken.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('not really a png'),
+    });
+    await notice(failing)
+      .filter({ hasText: '画像を読み込めません。別の画像を選んでください' })
+      .waitFor();
+    await failing.context().close();
+  }
+  checks++;
+  // Cloud list: row buttons are named after the deck; focus moves to a sensible button after delete / load more.
+  {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const img = (
+      await (
+        await api('/api/upload/image', { method: 'POST', raw: png, user: 'user_other' })
+      ).json()
+    ).url;
+    const make = async (user, title) => {
+      const r = await api('/api/decks', {
+        method: 'POST',
+        user,
+        data: { title, cards: [{ kana: 'あ', text: 'あさ', image: img }] },
+      });
+      assert.equal(r.status, 201);
+    };
+    for (const t of ['いち', 'にい', 'さん']) {
+      await make('user_other', t);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const lister = await page(tokens.user_other);
+    await lister.goto(base);
+    await lister.locator('#login').click();
+    await lister.locator('.deck-row').nth(2).waitFor();
+    // Newest first: さん, にい, いち
+    const names = await lister
+      .locator('.deck-row button')
+      .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+    assert.deepEqual(names, [
+      '「さん」を開く',
+      '「さん」を削除',
+      '「にい」を開く',
+      '「にい」を削除',
+      '「いち」を開く',
+      '「いち」を削除',
+    ]);
+    const focusedLabel = () =>
+      lister.evaluate(
+        () => document.activeElement?.getAttribute('aria-label') || document.activeElement?.id,
+      );
+    // Delete the middle row: focus lands on the next row's delete button.
+    await lister.getByRole('button', { name: '「にい」を削除' }).click();
+    await lister.locator('#notice-text').filter({ hasText: '削除しました' }).waitFor();
+    assert.equal(await focusedLabel(), '「いち」を削除');
+    // Delete the last row: focus lands on the previous row.
+    await lister.getByRole('button', { name: '「いち」を削除' }).click();
+    await lister.locator('.deck-row').nth(1).waitFor({ state: 'detached' });
+    assert.equal(await focusedLabel(), '「さん」を削除');
+    // Delete the only row: focus lands on the refresh button.
+    await lister.getByRole('button', { name: '「さん」を削除' }).click();
+    await lister.locator('.deck-row').first().waitFor({ state: 'detached' });
+    assert.equal(await focusedLabel(), 'refresh-cloud');
+    // 21 more decks: the last page loads and focus moves to its first new row.
+    for (let i = 0; i < 22; i++) {
+      await make('user_limit', 'デッキ' + String(i).padStart(2, '0'));
+    }
+    const pager = await page(tokens.user_limit);
+    await pager.goto(base);
+    await pager.locator('#login').click();
+    await pager.locator('.deck-row').nth(19).waitFor();
+    assert.equal(await pager.locator('#more-cloud').isVisible(), true);
+    await pager.locator('#more-cloud').click();
+    await pager.locator('.deck-row').nth(21).waitFor();
+    assert.equal(await pager.locator('#more-cloud').isVisible(), false);
+    assert.equal(
+      await pager.evaluate(
+        () =>
+          document.activeElement ===
+          document.querySelectorAll('.deck-row')[20].querySelector('button'),
+      ),
+      true,
+    );
+    await lister.context().close();
+    await pager.context().close();
+  }
   checks++;
   await host.locator('#play-tab').click();
   await host.locator('#player-name').fill('主催者');

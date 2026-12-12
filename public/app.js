@@ -132,12 +132,18 @@ async function api(path, { method = 'GET', data, raw, headers = {} } = {}) {
   guarded(gen);
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
-  const r = await fetch(path, {
-    method,
-    headers,
-    body: raw ?? (data === undefined ? undefined : JSON.stringify(data)),
-  });
-  const b = await r.json();
+  let r;
+  try {
+    r = await fetch(path, {
+      method,
+      headers,
+      body: raw ?? (data === undefined ? undefined : JSON.stringify(data)),
+    });
+  } catch {
+    throw new Error('通信できませんでした。接続を確認してもう一度お試しください');
+  }
+  // HTML の 502 などは JSON ではない：エラー本文なしとして、下の「通信エラー <状態>」にまかせる
+  const b = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(b.error || `通信エラー ${r.status}`);
   return b;
 }
@@ -283,7 +289,12 @@ function readData(file) {
 async function imageData(file) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 15_000_000)
     throw new Error('15MB以下のPNG/JPEG/WebPを選んでください');
-  const bitmap = await createImageBitmap(file);
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('画像を読み込めません。別の画像を選んでください');
+  }
   const c = document.createElement('canvas'),
     ratio = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
   c.width = Math.max(1, Math.round(bitmap.width * ratio));
@@ -485,9 +496,11 @@ async function listCloud(append = false) {
   if (!append) $('cloud-list').replaceChildren();
   libraryCursor = b.nextCursor;
   $('more-cloud').hidden = !libraryCursor;
+  let firstNew = null;
   for (const d of b.decks) {
     const row = document.createElement('div');
     row.className = 'deck-row';
+    row.dataset.deckId = d.id;
     const info = document.createElement('div');
     info.className = 'deck-info';
     const title = document.createElement('strong');
@@ -498,6 +511,8 @@ async function listCloud(append = false) {
     const load = document.createElement('button');
     load.className = 'quiet';
     load.textContent = '開く';
+    load.setAttribute('aria-label', `「${d.title}」を開く`);
+    firstNew ||= load;
     load.onclick = () =>
       act(async () => {
         if (!confirm('現在の編集中の内容を置き換えますか？')) return;
@@ -522,13 +537,17 @@ async function listCloud(append = false) {
     const del = document.createElement('button');
     del.className = 'quiet danger';
     del.textContent = '削除';
+    del.setAttribute('aria-label', `「${d.title}」を削除`);
     del.onclick = () =>
       act(async () => {
         if (
           !confirm(`「${d.title}」をクラウドから削除しますか？画像と音声は保存されたまま残ります。`)
         )
           return;
-        const gen = epoch;
+        const gen = epoch,
+          rows = [...$('cloud-list').children],
+          at = rows.indexOf(row),
+          neighbour = (rows[at + 1] || rows[at - 1])?.dataset.deckId;
         await api('/api/decks/' + d.id, {
           method: 'DELETE',
           headers: { 'If-Match': String(d.revision) },
@@ -540,10 +559,20 @@ async function listCloud(append = false) {
           renderDraft();
         }
         await listCloud();
+        notice('削除しました');
+        // 消えた行のボタンからフォーカスが落ちないよう、次の行（なければ前の行、なければ更新ボタン）へ移す
+        const next = neighbour
+          ? [...$('cloud-list').children]
+              .find((r) => r.dataset.deckId === neighbour)
+              ?.querySelector('button.danger')
+          : null;
+        (next || $('refresh-cloud')).focus();
       });
     row.append(info, load, del);
     $('cloud-list').append(row);
   }
+  // 「さらに読み込む」が最後のページで消えるときは、読み込んだ最初の行へフォーカスを移す
+  if (append && !libraryCursor && firstNew) firstNew.focus();
 }
 async function saveCloud(copy) {
   signedIn();
@@ -597,9 +626,16 @@ $('import').onchange = async (e) => {
     const f = e.target.files[0];
     if (!f) return;
     if (f.size > 15_000_000) throw new Error('ファイルが大きすぎます');
-    const b = JSON.parse(await f.text());
+    let b;
+    try {
+      b = JSON.parse(await f.text());
+    } catch {
+      throw new Error('かるたのファイルの形式が正しくありません');
+    }
     guarded(gen);
     if (
+      !b ||
+      typeof b !== 'object' ||
       !Array.isArray(b.cards) ||
       b.cards.length > 46 ||
       typeof b.title !== 'string' ||
@@ -609,6 +645,8 @@ $('import').onchange = async (e) => {
     const seen = new Set();
     for (const c of b.cards) {
       if (
+        !c ||
+        typeof c !== 'object' ||
         !KANA.includes(c.kana) ||
         seen.has(c.kana) ||
         typeof c.text !== 'string' ||
@@ -949,7 +987,7 @@ async function probeRoom(id) {
     return;
   }
   if (r.status === 404 || r.status === 410) roomClosed(id, 'この対戦は終了しました');
-  else if (r.ok && (await r.json()).phase !== 'lobby')
+  else if (r.ok && (await r.json().catch(() => ({ phase: 'lobby' }))).phase !== 'lobby')
     roomClosed(id, 'この対戦はすでに始まっています');
 }
 function connectRoom(id, b) {

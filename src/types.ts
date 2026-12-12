@@ -118,6 +118,13 @@ export function rules(v: any): Rules {
     target: v.mode === 'target' ? v.target : DEFAULT_RULES.target,
   };
 }
+/**
+ * Upper bound for a deck/room request body. A full deck is 46 cards of at most ~1,100 chars each
+ * (text 200, audioText 200, credit 500, two 85-char media paths); with every character escaped
+ * (6 bytes each) that is under ~270 KB, and the stored JSON stays far below D1's row limit.
+ */
+export const DECK_BODY_MAX = 300_000;
+export const DECK_TOO_LARGE = 'かるたのデータが大きすぎます';
 export async function body(req: Request, max = 100_000, tooLarge?: string): Promise<any> {
   assert(req.headers.get('content-type')?.startsWith('application/json'), 'JSONが必要です', 415);
   const bytes = await readLimited(req, max, tooLarge);
