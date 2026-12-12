@@ -17,7 +17,7 @@
 - **読み上げ係モード**：スマホ1台で札をランダムな順番に読み上げる（録音した声 → 端末の音声の順で再生）。紙の札を机に並べて、オフラインの対面で遊べる。
 - **音声つき物理かるたセットの紹介ページ `/set/`** と、**事前登録フォーム**（`POST /api/set-requests`、D1 に保存）。
 
-## 2. 誰に、どんな場面で
+## 2. 使う人と場面
 
 当初の想定は VTuber の参加型配信だった。物理セットを加えると、同じ機能で次の場面にも使える。
 
@@ -78,7 +78,7 @@ D はハードの責任を負うため、自社で作らない。音声書き込
 | [イチカル](https://ichi-karu.com/price.php)                                                   | オリジナルかるた（オンデマンド）                    | 1セット〜200セット（10セット以上は10単位） | 無地箱 1セット 5,500円（税込・送料込み）、フルカラー箱 8,800円（同）、10セット 33,000円 / 49,500円                        | 大きさ記載なし。絵札・読み札 各50枚以内       | Illustrator / Photoshop / Word / Canva テンプレート、PDF入稿 | 入稿後14営業日以内に発送         |
 | [グランデザイン（有限会社ホエール）](https://grand-d.net/lp/karuta-lp/)                       | オリジナルかるた                                    | 1箱                                        | 4,480円（税別、裏面印刷なし）／4,980円（税別、裏面印刷あり）。送料は別ページ                                              | 85×60mm、厚さ約0.6mm、各48枚。箱 190×140×20mm | JPEG / PNG / PDF / AI、Web編集画面あり                       | データ確定後 約7〜10営業日で発送 |
 | [カードゲームファクトリー](https://cardgamefactory.com/karuta/)                               | カルタ（小ロットはオンデマンド、100個〜オフセット） | 1個                                        | オフセット 100セット 395,000円〜、1,000セット 720,000円〜（税別・送料別、価格調整中で要見積もり）。小ロット価格は記載なし | 90×68mm 角丸、例は各45枚                      | PDF / AI テンプレート                                        | 記載なし                         |
-| [国際ディスプレイ工業](https://www.kokusai-dsp.co.jp/product/pop10-2/)                        | 薄型音声ボタン式モジュール（再生専用 / 録音再生）   | 記載なし（特注生産）                       | 記載なし                                                                                                                  | 再生10秒または20秒、リチウム電池              | —                                                            | 記載なし                         |
+| [国際ディスプレイ工業](https://www.kokusai-dsp.co.jp/product/pop10-2/)                        | 薄型音声ボタン式モジュール（再生専用 / 録音再生）   | 記載なし（特注生産）                       | 記載なし                                                                                                                  | 再生10秒または20秒、リチウム電池              | 記載なし                                                     | 記載なし                         |
 | [ノベルティ製造・COM（大阪国際貿易）](https://www.noveltyseizou.com/product/voice-key-chain/) | ボイスキーホルダー（録音10〜30秒 / 音声10〜60秒）   | 100個〜                                    | 量産時最安単価 150円〜                                                                                                    | 約38×44×20mm、ボタン電池                      | 記載なし                                                     | 最短 約30日、サンプル 約15日     |
 
 分かったこと
@@ -121,7 +121,7 @@ D はハードの責任を負うため、自社で作らない。音声書き込
 
 ## 8. 運用（事前登録）
 
-- 登録データの確認：`npx wrangler d1 execute its-my-karta-db --remote --command "SELECT plan, sets, use_case, created_at FROM set_requests ORDER BY created_at DESC LIMIT 50"`
-- 削除依頼：`DELETE FROM set_requests WHERE email = ?` を実行する
-- レート制限のIPハッシュは `RATE_SALT` で鍵付き（HMAC-SHA-256）にする：`npx wrangler secret put RATE_SALT`（ランダムな長い文字列）。未設定でも動くが、設定を推奨。保存した値は毎時のcron（`scheduled`）と送信時に、24時間より古いものを削除する
+- 登録データは次のコマンドで確認する。`npx wrangler d1 execute its-my-karta-db --remote --command "SELECT plan, sets, use_case, created_at FROM set_requests ORDER BY created_at DESC LIMIT 50"`
+- 削除依頼には `DELETE FROM set_requests WHERE email = ?` を実行する
+- `RATE_SALT` は事前登録だけでなく、対戦への参加（IPごと）と、対戦作成・アップロード・VOICEVOX生成・かるたの保存（利用者IDごと）のレート制限、退出させた参加者の通信元・アカウントの記録にも使う。どれもHMAC-SHA-256の値だけを保存する。設定は `npx wrangler secret put RATE_SALT`（ランダムな長い文字列）。未設定でも動くが、設定を推奨。レート制限の記録は毎時のcron（`scheduled`）と事前登録の送信時に、24時間より古いものを削除する。退出者の記録は対戦の保存データと一緒に消える
 - 本番に反映するには `npm run db:migrate:remote` で `migrations/0002_set_requests.sql` を適用する

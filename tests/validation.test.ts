@@ -27,6 +27,21 @@ test('勝利条件と制限時間を検証', () => {
     rules({ mode: 'all', memorizeSeconds: 0, durationSeconds: 60, target: 1 }).mode,
     'all',
   );
+  // Stale hidden fields of other modes are ignored and stored as defaults.
+  assert.deepEqual(rules({ mode: 'all', memorizeSeconds: 0, durationSeconds: 0, target: 99 }), {
+    mode: 'all',
+    memorizeSeconds: 0,
+    durationSeconds: 300,
+    target: 3,
+  });
+  assert.equal(
+    rules({ mode: 'time', memorizeSeconds: 0, durationSeconds: 60, target: 'x' }).durationSeconds,
+    60,
+  );
+  assert.equal(
+    rules({ mode: 'target', memorizeSeconds: 0, durationSeconds: -5, target: 4 }).target,
+    4,
+  );
   for (const b of [
     { mode: 'other' },
     { mode: 'time', memorizeSeconds: -1, durationSeconds: 60, target: 1 },
@@ -130,7 +145,7 @@ test('対戦ルールの範囲エラーは日本語の項目名で返す（内�
   for (const [patch, message] of [
     [{ memorizeSeconds: 1801 }, '覚える時間は0〜30分にしてください'],
     [{ durationSeconds: 5 }, '対戦時間は10秒〜60分にしてください'],
-    [{ target: 47 }, '目標の枚数は1〜46枚にしてください'],
+    [{ mode: 'target', target: 47 }, '目標の枚数は1〜46枚にしてください'],
   ] as const)
     assert.throws(
       () => rules({ ...base, ...patch }),

@@ -448,10 +448,12 @@
             ><button id="reveal-invite" class="quiet invite-reveal" aria-pressed="false">
               URLを表示
             </button>
+            <p id="expiry-hint" class="expiry-hint" hidden></p>
           </div>
           <div class="inline game-controls">
             <span class="stream-brand" aria-hidden="true">わたしのかるた</span
-            ><button id="start-game" class="primary" hidden>対戦スタート</button
+            ><button id="start-game" class="primary" aria-describedby="expiry-hint" hidden>
+              対戦スタート</button
             ><button id="end-game" class="quiet danger" hidden>対戦を終了</button
             ><button id="enable-sound" class="quiet">音声を有効にする</button>
             <details id="game-settings" class="game-settings">
@@ -473,7 +475,13 @@
             <button id="stream-toggle" class="quiet" aria-pressed="false">配信画面にする</button
             ><a id="leave-room" class="button-link quiet" href="/" hidden>トップへ戻る</a>
           </div>
-          <div id="players" class="players"></div>
+          <div
+            id="players"
+            class="players"
+            role="group"
+            aria-label="参加者と得点"
+            tabindex="0"
+          ></div>
           <div class="prompt yomi">
             <div id="yomi-flip" class="yomi-flip">
               <div class="yomi-face yomi-front" aria-live="polite">
@@ -556,6 +564,12 @@
           <summary>何人まで一緒に遊べますか？</summary>
           <p>
             1つの対戦に最大12人まで参加できます。全員が参加したら主催者がスタートしてください。対戦中に再読み込みしたり接続が切れたりしても、同じブラウザのタブなら同じ参加者として自動でつなぎ直します。スタート後に新しい参加者として入ることはできません。
+          </p>
+        </details>
+        <details>
+          <summary>荒らしが入ってきたら？</summary>
+          <p>
+            主催者の画面では、参加者の名前の横に「退出」ボタンが出ます。押して確認すると、その人は対戦から外れ、そのアカウントと通信環境からは同じ対戦に入り直せません。先に入って遊んでいる人と同じWi-Fiだった場合、その人たちはそのまま続けられますが、そのWi-Fiからの新しい参加は止まります。主催者と同じWi-Fiのゲストだけは入り直しを止められず、そのことを主催者の画面でお知らせする仕組みです。参加の操作が短い時間に続いたときも、しばらく受け付けを止めます。
           </p>
         </details>
         <details>

@@ -24,7 +24,29 @@ let socket = null,
   clockSkew = 0,
   libraryCursor = null,
   voices = [];
-let noticeTimer = null;
+let noticeTimer = null,
+  hostNoteTimer = 0,
+  expiryNote = '';
+// 対戦欄の文言の行に書く（主催者あての知らせを上書きしたら、その知らせの扱いをやめる）。
+// brief はお手つきのような、ほかの印（順位表の印）でも分かる短い知らせ。狭い配信画面ではこれだけ1行に省く
+function gameMessage(message, brief = false) {
+  clearTimeout(hostNoteTimer);
+  const el = $('game-message');
+  el.dataset.note = '';
+  el.classList.toggle('brief', brief);
+  el.textContent = message;
+}
+function hostNote(message) {
+  clearTimeout(hostNoteTimer);
+  const el = $('game-message');
+  el.classList.remove('brief');
+  el.textContent = message;
+  el.dataset.note = message ? '1' : '';
+  if (message)
+    hostNoteTimer = setTimeout(() => {
+      if (el.dataset.note && el.textContent === message) hostNote('');
+    }, 8000);
+}
 function notice(message, sticky = false) {
   clearTimeout(noticeTimer);
   $('notice-text').textContent = message || '';
@@ -669,8 +691,13 @@ async function createRoom() {
       rules: {
         mode: $('mode').value,
         memorizeSeconds: Math.round(Number($('memorize').value) * 60),
-        durationSeconds: Math.round(Number($('duration').value) * 60),
-        target: Number($('target').value),
+        // 使わない設定は、欄に残った値ではなく既定値を送る
+        durationSeconds:
+          $('mode').value === 'time' ? Math.round(Number($('duration').value) * 60) : 300,
+        target:
+          $('mode').value === 'target'
+            ? Number($('target').value)
+            : Math.min(3, Math.max(1, list.length)),
       },
       ttl: Number($('ttl').value),
     },
@@ -738,9 +765,10 @@ function roomClosed(id, message) {
   notice(`${message}。新しい対戦は主催者の招待URLから参加してください`, true);
 }
 const RECONNECTING = '接続が切れました。つなぎ直しています…';
+const KICKED = '主催者によって退出になりました';
 function showReconnecting() {
   const message = RECONNECTING;
-  $('game-message').textContent = message;
+  gameMessage(message);
   if ($('game').hidden) notice(message, true);
 }
 function scheduleReconnect(id) {
@@ -759,7 +787,7 @@ async function reconnectNow() {
   try {
     await resumeRoom(id);
   } catch (e) {
-    $('game-message').textContent = e.message;
+    gameMessage(e.message);
     error(e);
   } finally {
     resuming = false;
@@ -803,9 +831,19 @@ function dropSocket(ws) {
   if (savedResume(roomId)) scheduleReconnect(roomId);
   else {
     setConnectionState('closed');
-    $('game-message').textContent =
-      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
+    gameMessage('接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。');
   }
+}
+// Ping now and drop the socket if nothing comes back within TAP_REPLY_MS.
+const TAP_REPLY_MS = 3000;
+let tapTimer = 0;
+function probe(ws) {
+  if (socket !== ws || ws.readyState !== 1) return;
+  const sent = Date.now();
+  try {
+    ws.send('{"type":"ping"}');
+  } catch {}
+  setTimeout(() => socket === ws && lastSeen < sent && dropSocket(ws), TAP_REPLY_MS);
 }
 window.addEventListener('offline', () => {
   if (!socket) return;
@@ -813,7 +851,10 @@ window.addEventListener('offline', () => {
   dropSocket(socket);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') reconnectNow();
+  if (document.visibilityState !== 'visible') return;
+  // Back to the tab: the socket may have died while hidden (timers are throttled there).
+  if (socket) probe(socket);
+  reconnectNow();
 });
 async function joinRoom(id) {
   if (!/^[a-f0-9]{64}$/.test(id || '')) throw new Error('招待URLを確認してください');
@@ -853,12 +894,13 @@ async function resumeRoom(id) {
   if (r.status === 410 && b.final) renderFinal(id, saved, b.final);
   else if (r.status === 404 || r.status === 410) roomClosed(id, 'この対戦は終了しました');
   else if (r.status === 409) roomClosed(id, 'この対戦はすでに始まっています');
+  else if (r.status === 403 && b.error === KICKED) roomClosed(id, KICKED);
   else if (r.status === 403) {
     // 合言葉が合わない（開始前に席が空いた）：参加フォームから入り直してもらう
     forgetResume(id);
     reconnectRoom = null;
     setConnectionState('closed');
-    $('game-message').textContent = '';
+    gameMessage('');
     throw new Error(b.error || '再接続できません。もう一度参加してください');
   } else scheduleReconnect(id);
   return false;
@@ -884,6 +926,8 @@ function renderFinal(id, saved, final) {
     type: 'state',
     phase: 'ended',
     reason: final.reason,
+    cancelled: !!final.cancelled,
+    notStarted: final.notStarted ?? !final.round,
     rules: final.rules,
     players,
     taken: final.taken,
@@ -928,7 +972,7 @@ function connectRoom(id, b) {
     setConnectionState('open');
     reconnectDelay = 1000;
     reconnectRoom = null;
-    if ($('game-message').textContent === RECONNECTING) $('game-message').textContent = '';
+    if ($('game-message').textContent === RECONNECTING) gameMessage('');
     if ($('notice-text').textContent === RECONNECTING) notice('');
   };
   ws.onmessage = (e) => {
@@ -942,10 +986,14 @@ function connectRoom(id, b) {
         dropRoomParam();
       }
       renderGame(b);
+    } else if (b.type === 'notice') {
+      // 主催者あて：退出させた人を通信環境では止められなかったときの知らせ。
+      // 札や配信画面に重ならないよう対戦欄の文言の行に出し、8秒か場面が変わったら消す
+      hostNote(b.message);
     } else if (b.type === 'miss' || b.type === 'error') {
       // 同じ文言でも読み上げ直されるよう、いったん空にしてから次のフレームで書く
-      $('game-message').textContent = '';
-      requestAnimationFrame(() => ($('game-message').textContent = b.message));
+      gameMessage('');
+      requestAnimationFrame(() => gameMessage(b.message, b.type === 'miss'));
       if (b.type === 'miss' && tapped && !still())
         tapped.animate(
           [0, -8, 8, -6, 6, -3, 0].map((x) => ({ transform: `translateX(${x}px)` })),
@@ -958,10 +1006,14 @@ function connectRoom(id, b) {
     stopHeartbeat();
     stopSound();
     if (game?.phase === 'ended') return;
+    // 主催者に退出させられた：つなぎ直さず、参加フォームも出さない
+    if (e.code === 4003) {
+      roomClosed(id, KICKED);
+      return;
+    }
     if (e.code === 4000) {
       setConnectionState('closed');
-      $('game-message').textContent =
-        '別の画面でこの対戦に入り直したため、この画面の接続を切りました。';
+      gameMessage('別の画面でこの対戦に入り直したため、この画面の接続を切りました。');
       return;
     }
     if (savedResume(id)) {
@@ -969,8 +1021,7 @@ function connectRoom(id, b) {
       return;
     }
     setConnectionState('closed');
-    $('game-message').textContent =
-      '接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。';
+    gameMessage('接続が切れました。ページを再読み込みすると、同じ参加者として戻れます。');
   };
   ws.onerror = () => socket === ws && notice('対戦に接続できません。期限や接続を確認してください');
   showGameView(id);
@@ -996,7 +1047,15 @@ $('join-room').onclick = () =>
   });
 $('join-room').dataset.lock = '';
 function send(value) {
-  if (socket?.readyState === 1) socket.send(JSON.stringify(value));
+  const ws = socket;
+  if (ws?.readyState !== 1) return;
+  ws.send(JSON.stringify(value));
+  // Every tap gets an answer (state, miss or error). None within 3 s: check the line right away
+  // instead of waiting for the next heartbeat, so a dead board does not look alive for long.
+  if (value.type !== 'tap') return;
+  const sent = Date.now();
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => socket === ws && lastSeen < sent && probe(ws), TAP_REPLY_MS);
 }
 $('start-game').onclick = () => send({ type: 'start' });
 $('end-game').onclick = () => {
@@ -1453,7 +1512,7 @@ function icons() {
   link.id = 'icon-font';
   link.rel = 'stylesheet';
   link.href =
-    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,wifi_off&display=block';
+    'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@48,500,1,0&icon_names=block,emoji_events,expand_more,person_remove,wifi_off&display=block';
   link.onload = () =>
     document.fonts
       .load('48px "Material Symbols Outlined"', 'emoji_events')
@@ -1469,7 +1528,7 @@ function applyStream() {
   $('stream-toggle').setAttribute('aria-pressed', String(on));
   setText('stream-toggle', on ? '通常画面に戻る' : '配信画面にする');
   if (on) icons();
-  if (was !== on) requestAnimationFrame(fitBoard);
+  if (was !== on) requestAnimationFrame(() => (fitBoard(), fitPlayers()));
   return on;
 }
 function setStream(on, fullscreen = true) {
@@ -1511,23 +1570,140 @@ function fitBoard() {
       w = Math.min((W - gap * (cols - 1)) / cols, ((H - gap * (rows - 1)) / rows) * 0.8);
     if (w > best[1]) best = [cols, w];
   }
+  const w = Math.floor(best[1]) + 'px';
+  if (
+    board.style.getPropertyValue('--card-w') === w &&
+    board.style.getPropertyValue('--cols') === String(best[0])
+  )
+    return;
   board.style.setProperty('--cols', best[0]);
-  board.style.setProperty('--card-w', Math.floor(best[1]) + 'px');
+  board.style.setProperty('--card-w', w);
 }
-new ResizeObserver(() => fitBoard()).observe($('board').parentElement);
+// 札の欄の大きさは左の列（読み札・順位表）の中身でも変わるので、札の欄そのものも見る
+const boardObserver = new ResizeObserver(() => fitBoard());
+boardObserver.observe($('board').parentElement);
+boardObserver.observe($('board'));
 // 長い読み札は、札の中に収まるまで文字を少しずつ小さくする
 function fitPrompt() {
   const text = $('prompt-text'),
     box = text.closest('.yomi-front');
   text.style.fontSize = '';
-  if (!box.clientHeight) return;
-  let size = parseFloat(getComputedStyle(text).fontSize);
-  while (box.scrollHeight > box.clientHeight + 1 && size > 12) {
-    size = Math.max(12, size * 0.9);
-    text.style.fontSize = size + 'px';
+  box.classList.remove('squeezed');
+  // 前に合わせたときの送れる枠の状態（ぼかし・下向きの印）を外してから測る。外さないと、前の印の位置で札が
+  // はみ出して見えたり、知らせが消えて高さが戻っても小さいまま送れる枠に残ったりする。
+  // キーボードで文の欄にいるときは、フォーカスを失わないよう tabindex だけは残す（見た目には効かない）
+  if (document.activeElement !== text) text.removeAttribute('tabindex');
+  text.classList.remove('more');
+  if ($('prompt-more')) $('prompt-more').hidden = true;
+  // スマホを横にしたときは文の部分だけが送れる枠になる。12pxでも入らなければ送れるようにし、キーボードでも届くようにする
+  const scrollable = () => {
+    if (text.scrollHeight > text.clientHeight + 1) text.tabIndex = 0;
+    else text.removeAttribute('tabindex');
+    promptCue();
+  };
+  if (!box.clientHeight) return scrollable();
+  const fits = (px) => {
+    text.style.fontSize = px + 'px';
+    return box.scrollHeight <= box.clientHeight + 1 && text.scrollHeight <= text.clientHeight + 1;
+  };
+  // CSS の大きさが上限。入らなければ、12pxから上限の間で入るいちばん大きい大きさを二分探索で探す
+  let hi = parseFloat(getComputedStyle(text).fontSize),
+    lo = 12;
+  if (fits(hi)) {
+    text.style.fontSize = '';
+    return scrollable();
   }
+  // CSS の大きさで入らないときだけ、札を詰める決まり（配信画面の squeezed）にしてから大きさを探す。
+  // 詰めるかどうかを画面の高さではなく文が入るかで決めるので、高い画面ほど文が小さくなる段差ができない
+  box.classList.add('squeezed');
+  if (fits(hi)) {
+    text.style.fontSize = '';
+    return scrollable();
+  }
+  while (hi - lo > 0.2) {
+    const mid = (lo + hi) / 2;
+    if (fits(mid)) lo = mid;
+    else hi = mid;
+  }
+  text.style.fontSize = lo + 'px';
+  scrollable();
 }
-new ResizeObserver(() => fitPrompt()).observe($('yomi-flip'));
+// 文が送れる枠になったときは、下端をぼかして下向きの印を出し、続きがあると分かるようにする（最後まで送ると消す）
+function promptCue() {
+  const text = $('prompt-text'),
+    box = text.closest('.yomi-front'),
+    scrolls = text.hasAttribute('tabindex'),
+    more = scrolls && text.scrollTop + text.clientHeight < text.scrollHeight - 1;
+  let cue = $('prompt-more');
+  if (!cue && scrolls) {
+    cue = document.createElement('span');
+    cue.id = 'prompt-more';
+    cue.className = 'prompt-more';
+    cue.setAttribute('aria-hidden', 'true');
+    const icon = document.createElement('span');
+    icon.className = 'material-symbols-outlined';
+    icon.textContent = 'expand_more';
+    cue.append(icon);
+    box.append(cue);
+    icons();
+  }
+  text.classList.toggle('more', more);
+  // ぼかしは文の欄には掛けず（掛けるとフォーカスの枠まで消える）、文の下端に重ねた札の色のグラデーションで見せる
+  if (more) {
+    const fade = parseFloat(getComputedStyle(text).fontSize) * 1.4;
+    box.style.setProperty(
+      '--fade-top',
+      text.offsetTop + text.clientTop + text.clientHeight - fade + 'px',
+    );
+    box.style.setProperty('--fade-left', text.offsetLeft + text.clientLeft + 'px');
+    box.style.setProperty('--fade-w', text.clientWidth + 'px');
+    box.style.setProperty('--fade-h', fade + 'px');
+  }
+  if (!cue) return;
+  cue.hidden = !more;
+  if (!more) return;
+  // 印は札の下の余白（残り秒数の合図のためにいつもあけてある）の左端、文の左にそろえて置く。
+  // 右の残り秒数の文字にも、下端の帯にも、余白より上の音声のクレジットにも重ねない。
+  // 余白が印と帯の高さより狭いときは、印を余白の上端にそろえる（帯に少しかかっても、上のクレジットや文には重ねない）
+  const pad = parseFloat(getComputedStyle(box).paddingBottom) || 0,
+    bar = parseFloat(getComputedStyle(box.querySelector('.card-timeout-bar')).height) || 4,
+    size = cue.offsetHeight || 20,
+    room = pad - bar - size,
+    credit = $('prompt-credit');
+  let top = box.clientHeight - pad + Math.max(room / 2, 0);
+  // クレジットの下端は端数まで測る（offsetTop などの整数に丸めると、1px未満だけ重なることがある）
+  if (credit.textContent)
+    top = Math.max(
+      top,
+      credit.getBoundingClientRect().bottom - box.getBoundingClientRect().top - box.clientTop,
+    );
+  cue.style.top = top + 'px';
+  cue.style.left = text.offsetLeft + text.clientLeft + 'px';
+  // 細い画面では残り秒数の合図が左まで届くことがある。重なるときは印を出さない（下端のぼかしで続きが分かる）
+  const timeout = $('card-timeout');
+  if (timeout.hidden) return;
+  const a = cue.getBoundingClientRect(),
+    b = $('card-timeout-text').getBoundingClientRect();
+  cue.hidden =
+    b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+$('prompt-text').addEventListener('scroll', promptCue, { passive: true });
+// 札の大きさだけでなく、文の欄の大きさ（はみ出す・縮む）が変わったときも合わせ直す
+const promptObserver = new ResizeObserver(() => fitPrompt());
+promptObserver.observe($('yomi-flip'));
+promptObserver.observe($('prompt-text'));
+// Webフォントが読み込まれると文字の幅が変わるので、読み札と順位表を合わせ直す
+const refit = () => (fitPrompt(), fitPlayers());
+document.fonts?.addEventListener?.('loadingdone', refit);
+document.fonts?.ready.then(refit);
+// スマホでは読み札が上に貼りつくので、キーボードで移った札がその下に隠れないよう高さぶん空ける
+new ResizeObserver(() => {
+  const yomi = $('yomi-flip').closest('.yomi');
+  document.documentElement.style.scrollPaddingTop =
+    getComputedStyle(yomi).position === 'sticky' && yomi.offsetHeight
+      ? yomi.offsetHeight + 8 + 'px'
+      : '';
+}).observe($('yomi-flip').closest('.yomi'));
 function flipYomi(back, instant) {
   const flip = $('yomi-flip');
   if (instant || still()) {
@@ -1538,11 +1714,21 @@ function flipYomi(back, instant) {
   } else flip.classList.toggle('is-back', back);
 }
 function renderPlayers(b) {
+  const host = !!b.players.find((p) => p.id === playerId)?.host;
+  if (host && b.phase !== 'ended') icons();
   const sorted = [...b.players].sort((a, b) => b.score - a.score),
-    sig = JSON.stringify([playerId, sorted]);
+    sig = JSON.stringify([playerId, b.phase === 'ended', sorted]);
   if (sig === playersSig) return;
   playersSig = sig;
-  $('players').dataset.count = b.players.length > 8 ? 'many' : '';
+  $('players').style.setProperty('--rows', Math.ceil(b.players.length / 2));
+  $('players').style.setProperty('--rows3', Math.ceil(b.players.length / 3));
+  // 主催者の画面では全行に退出ボタンの枠をとり、名前の幅を行ごとにそろえる
+  $('players').classList.toggle('hosting', host && b.phase !== 'ended');
+  // 作り直しの前に、退出ボタンにあったフォーカスの行を覚えておく
+  const active = document.activeElement,
+    rows = [...$('players').children],
+    was = active?.classList.contains('kick') ? active.closest('.player') : null,
+    wasAt = rows.indexOf(was);
   $('players').replaceChildren();
   for (const p of sorted) {
     const el = document.createElement('span');
@@ -1553,7 +1739,14 @@ function renderPlayers(b) {
     name.className = 'player-name';
     const text = document.createElement('span');
     text.className = 'pname';
-    text.textContent = `${p.host ? '♛ ' : ''}${p.name}`;
+    text.textContent = p.name;
+    // 主催者の印。2列で狭いときは見た目だけ外す（読み上げには残す）
+    if (p.host) {
+      const crown = document.createElement('span');
+      crown.className = 'crown';
+      crown.textContent = '♛ ';
+      text.prepend(crown);
+    }
     name.append(text);
     // 切断の印は名前の省略に巻き込まれないよう、別の縮まない印にする
     if (!p.connected) {
@@ -1562,11 +1755,171 @@ function renderPlayers(b) {
     }
     const score = document.createElement('b');
     score.className = 'score';
-    score.textContent = `${p.score}枚`;
+    const unit = document.createElement('span');
+    unit.className = 'unit';
+    unit.textContent = '枚';
+    score.append(p.score, unit);
     el.append(chipFor(p.id), name, score);
+    // 主催者だけに、ほかの参加者を退出させるボタンを出す
+    if (host && !p.host && b.phase !== 'ended') {
+      const kick = document.createElement('button');
+      kick.type = 'button';
+      kick.className = 'kick';
+      kick.setAttribute('aria-label', `${p.name}さんを退出させる`);
+      kick.append(markFor('kick-mark', 'person_remove', '退出'));
+      kick.onclick = () => {
+        if (
+          confirm(
+            `${p.name}さんを退出させますか？この対戦には再参加できなくなります（主催者と同じ通信環境のゲストを除く）`,
+          )
+        )
+          send({ type: 'kick', playerId: p.id });
+      };
+      el.append(kick);
+    }
     $('players').append(el);
   }
+  fitPlayers();
+  // 同じ人の退出ボタンへ戻す。その人が抜けたときは同じ位置の行、なければ参加者の欄へ
+  if (!was) return;
+  const now = [...$('players').children],
+    row = now.find((r) => r.dataset.id === was.dataset.id),
+    next =
+      row?.querySelector('.kick') ||
+      now
+        .slice(wasAt)
+        .concat(now.slice(0, wasAt).reverse())
+        .map((r) => r.querySelector('.kick'))
+        .find(Boolean);
+  (next || $('players')).focus({ preventScroll: !next });
 }
+// 読み札のいちばん長い文（200字）の代わり。順位表に譲る量を札の文によらず決めるときに測る
+const LONGEST_READING = 'ながい よみふだの ぶんしょうを ためしに はかる '.repeat(9).slice(0, 200);
+// 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→さらに詰める→2列→2列で詰める」と段階を上げる。
+// 毎回いちばん読みやすい段階から測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
+function fitPlayers() {
+  const list = $('players'),
+    n = list.children.length,
+    measure = document.body.classList.contains('stream-mode') && !$('game').hidden,
+    big = measure && $('game').classList.contains('big-deck'),
+    game = $('game'),
+    text = $('prompt-text');
+  // 札が多い配信画面では、行の上下の余白を詰めない段階（詰める前・2列）を使わない。読み札の文の長さで
+  // 詰めるかどうかを変えると、札ごとに順位表の位置と行の高さが変わってしまうので、画面の大きさと人数だけで段階が決まるようにする
+  const steps = measure
+    ? big
+      ? ['', 'line', 'tight', 'two tight']
+      : ['', 'line', 'many', 'tight', 'two', 'two tight']
+    : [n > 8 ? 'many' : ''];
+  // 札が多い配信画面で2列で詰めても入らないときは、左の列が広ければ3列にして全員を見せる（見ている人は送れない）
+  if (big) steps.push('three tight');
+  const apply = (step) => {
+    list.dataset.count = step && step !== 'line' ? 'many' : '';
+    list.classList.toggle('one-line', step === 'line');
+    list.classList.toggle('tight', step.endsWith('tight'));
+    list.classList.toggle('two-col', /^(two|three)/.test(step));
+    list.classList.toggle('three-col', step.startsWith('three'));
+  };
+  // 札が多い配信画面では、端数で最後の行の下の縁が1〜2pxほど切れるときも入っていないとみなす
+  const over = () =>
+      Math.max(0, ...[...list.children].map((r) => r.getBoundingClientRect().bottom)) -
+      list.getBoundingClientRect().bottom,
+    fits = () => list.scrollHeight <= list.clientHeight + 1 && (!big || over() <= 0.5);
+  list.style.minHeight = '';
+  list.style.marginTop = '';
+  game.classList.remove('snug');
+  game.style.removeProperty('--yomi-give');
+  let at = 0,
+    room = 0;
+  for (; at < steps.length; at++) {
+    // 3列は1列が110px以上とれるときだけ（名前が読めなくなるほど細くしない）
+    if (steps[at].startsWith('three') && list.clientWidth < 330) {
+      at--;
+      break;
+    }
+    apply(steps[at]);
+    if (!measure || fits()) break;
+    room = list.clientHeight;
+  }
+  at = Math.min(at, steps.length - 1);
+  if (!big) return;
+  // 3列にしたときは、2列のときの順位表の高さのままにして、読み札の欄は広げない。
+  // 広げると、2列で入る高さに変わったところで読み札の文が急に小さくなる段差ができる
+  if (steps[at].startsWith('three')) list.style.minHeight = room + 'px';
+  if (fits()) return;
+  // いちばん詰めても入らないときは、読み札の文が14px以上で2行以上（または全文）見える間だけ、
+  // 読み札の欄の最低の高さを順位表に譲る（見ている人は順位表を送れない）。譲る量は文が14pxになるところまでにして、
+  // 高さが変わっても文の大きさが急に変わらないようにする。
+  // 譲る量は、いま出ている札ではなく、いちばん長い読み札（200字）で決める。札の文の長さで譲る量を変えると、
+  // 札ごとに順位表の位置や「もう一度聞く」を隠すかどうかが変わってしまう。いまの札の文は、決まった欄の中で大きさを合わせる
+  const need = Math.ceil(Math.max(list.scrollHeight - list.clientHeight, over())),
+    give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
+    ok = () => {
+      const cs = getComputedStyle(text),
+        lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+      return (
+        parseFloat(cs.fontSize) >= 14 &&
+        (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
+      );
+    },
+    // 文の字の節（テキストノード）はそのままに中身だけを差し替えて測り、描く前に戻す（読み上げの欄には同じ文のまま届く）
+    node = text.childNodes.length === 1 && text.firstChild.nodeType === 3 ? text.firstChild : null,
+    shown = { data: node?.data, className: text.className, scrollTop: text.scrollTop };
+  if (node) {
+    node.data = LONGEST_READING;
+    text.className = 'len-l spaced';
+  }
+  let lo = 0,
+    hi = need;
+  if ((give(hi), ok())) lo = hi;
+  else
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if ((give(mid), ok())) lo = mid;
+      else hi = mid;
+    }
+  if (node) {
+    node.data = shown.data;
+    text.className = shown.className;
+  }
+  if (lo) give(lo);
+  else {
+    game.style.removeProperty('--yomi-give');
+    fitPrompt();
+  }
+  text.scrollTop = shown.scrollTop;
+  if (lo === need && fits()) return;
+  // それでも入らないとき（高さの低い窓で知らせと音声のクレジットが出ているときなど）は、「もう一度聞く」を見た目だけ隠し、
+  // 順位表をその場所まで上へ広げる（隠したボタンは押せない。配信をやめる（Esc）と戻る）。読み札の欄の大きさは変えないので、
+  // 文の大きさは隠す前と同じまま（高さが1px変わって隠すかどうかが変わっても、文が急に大きく・小さくならない）
+  const replay = $('replay');
+  if (replay.hidden || fits()) return;
+  // 端数で1〜3pxほど足りないだけなら、隠さずに順位表の上の余白を削って収める（空きを35pxも残して隠さない）
+  const short = Math.max(list.scrollHeight - list.clientHeight - 1, over());
+  if (short > 0 && short <= 3) {
+    const mt = parseFloat(getComputedStyle(list).marginTop);
+    list.style.marginTop = mt - Math.ceil(short) + 'px';
+    if (fits()) return;
+    list.style.marginTop = '';
+  }
+  // （キーボードで「もう一度聞く」を選んでいる間は隠さない。マウスで押しただけの焦点は数えない）
+  if (replay.matches(':focus-visible')) return;
+  const shift = list.getBoundingClientRect().top - replay.getBoundingClientRect().top,
+    rest = list.offsetHeight;
+  if (shift <= 0) return;
+  game.classList.add('snug');
+  list.style.marginTop = parseFloat(getComputedStyle(list).marginTop) - shift + 'px';
+  list.style.minHeight = rest + shift + 'px';
+}
+addEventListener('resize', fitPlayers);
+// マウスで押したあとの焦点が外れたら、隠すかどうかをはかり直す
+$('replay').addEventListener('blur', () => fitPlayers());
+// 期限の知らせや文言の行が出るなどして順位表の枠の高さが変わったときも、次の描画の前にはかり直す
+let playersFrame = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(playersFrame);
+  playersFrame = requestAnimationFrame(fitPlayers);
+}).observe($('players'));
 // お手つきの印は名前の前に置く（行の幅や色の帯は変えない）
 function syncLocks(b) {
   for (const el of $('players').children) {
@@ -1748,6 +2101,14 @@ function showTake(t, b) {
     };
   }, 450);
 }
+function focusResults(h) {
+  const active = document.activeElement;
+  if (!active || active === document.body || $('game').contains(active))
+    h.focus({
+      preventScroll: document.body.classList.contains('stream-mode'),
+      focusVisible: false,
+    });
+}
 function renderResults(b) {
   const results = $('results');
   if (results.dataset.room === roomId) return;
@@ -1756,13 +2117,38 @@ function renderResults(b) {
   const max = Math.max(0, ...b.players.map((p) => p.score)),
     winners = b.players.filter((p) => p.score === max);
   const h = document.createElement('h2');
+  h.tabIndex = -1;
+  // 1枚も読まないうちに終わった対戦は、順位を出さずに取りやめとして伝える
+  // cancelled: the host ended it. notStarted (or round 0): it expired before the first card.
+  if (b.cancelled || (b.notStarted ?? !b.round)) {
+    const message = b.cancelled
+      ? '主催者が対戦を取りやめました'
+      : '対戦が始まらないまま、有効期限が切れました';
+    h.textContent = message;
+    const note = document.createElement('p');
+    note.textContent = '招待URLは使えなくなりました';
+    results.replaceChildren(h, note);
+    focusResults(h);
+    $('take-live').textContent = message;
+    return;
+  }
   // だれも取らなかったときや大人数の同点は、名前を並べずに結果だけを書く
   const draw = !max
     ? '引き分け（だれも札をとりませんでした）'
     : winners.length > 3
       ? `${winners.length}人が同点で引き分け`
       : '';
-  h.textContent = draw || winners.map((p) => p.name).join(' ＆ ') + ' の勝ち！';
+  // 名前の途中で折り返さないよう、名前ごとにまとめる
+  if (draw) h.textContent = draw;
+  else
+    winners.forEach((w, i) => {
+      if (i) h.append(' ＆ ');
+      const n = document.createElement('span');
+      n.className = 'win-name';
+      n.textContent = w.name;
+      h.append(n);
+      if (i === winners.length - 1) h.append(' の勝ち！');
+    });
   const p = document.createElement('p');
   p.textContent = `最多 ${max}枚${b.reason === 'expired' ? '・有効期限切れ' : ''}・招待URLは使えなくなりました。結果は10分後に削除されます`;
   const list = document.createElement('ol');
@@ -1806,13 +2192,7 @@ function renderResults(b) {
       );
   });
   results.replaceChildren(h, p, list);
-  h.tabIndex = -1;
-  const active = document.activeElement;
-  if (!active || active === document.body || $('game').contains(active))
-    h.focus({
-      preventScroll: document.body.classList.contains('stream-mode'),
-      focusVisible: false,
-    });
+  focusResults(h);
   const win =
     draw ||
     winners.map((x) => (x.id === playerId ? 'あなた' : `${x.name}さん`)).join('と') + 'の勝ち';
@@ -1821,6 +2201,7 @@ function renderResults(b) {
 function renderGame(b) {
   const first = !game || seenTake === undefined,
     before = first ? null : game.phase;
+  if (before && before !== b.phase && $('game-message').dataset.note) hostNote('');
   liveNow = '';
   game = b;
   clockSkew = b.serverNow - Date.now();
@@ -1853,6 +2234,10 @@ function renderGame(b) {
   const fresh = lastRound !== b.round || !b.prompt;
   if (fresh && b.prompt) flipYomi(true, true);
   setText('prompt-label', t[2]);
+  // 配信画面で札が多いときは、対戦中の見出し（読み札）を見た目だけ外す（場面は上の見出しで分かる）
+  $('game').dataset.phase = b.phase;
+  // 次の札では、前の札で送った位置を戻す
+  if ($('prompt-text').textContent !== t[3]) $('prompt-text').scrollTop = 0;
   setText('prompt-text', t[3]);
   const len = t[3].length;
   $('prompt-text').className = len > 70 ? 'len-l' : len > 30 ? 'len-m' : '';
@@ -1866,6 +2251,7 @@ function renderGame(b) {
     board.replaceChildren();
     board.dataset.room = roomId;
     $('game').classList.toggle('big-deck', b.board.length > 30);
+    $('game').classList.toggle('many-cards', b.board.length > 24);
     for (const c of b.board) {
       const button = document.createElement('button');
       button.dataset.id = c.id;
@@ -1921,8 +2307,11 @@ function renderGame(b) {
   if (!holdPlayers) renderPlayers(b);
   // 読み札が変わったらお手つきの印はすぐ外す（得点の並べ替えを待たない）
   syncLocks(b);
+  // 場面が変わると招待URLの行が消えるなどして順位表の高さが変わるので、毎回はかり直す
+  fitPlayers();
   if (fresh) {
-    if (lastRound !== b.round) setText('game-message', '');
+    // 主催者あての知らせは、8秒か場面が変わるまで残す
+    if (lastRound !== b.round && !$('game-message').dataset.note) setText('game-message', '');
     lastRound = b.round;
     stopSound();
     if (b.prompt) {
@@ -1980,19 +2369,32 @@ function cardCue(b) {
   const at = b.phase === 'play' && b.prompt ? b.cardTimeoutAt || 0 : 0;
   if (at === cueAt) return;
   cueAt = at;
-  $('card-timeout').hidden = true;
+  if (!$('card-timeout').hidden) {
+    $('card-timeout').hidden = true;
+    promptCue();
+  }
   tickCue();
 }
 function tickCue() {
   const box = $('card-timeout'),
     left = cueAt - (Date.now() + clockSkew);
   if (!cueAt || left <= 0 || left > 5000) {
-    box.hidden = true;
+    // 合図と重なって隠した続きの下向きの印を戻す
+    if (!box.hidden) {
+      box.hidden = true;
+      promptCue();
+    }
     return;
   }
   setText('card-timeout-text', `あと${Math.ceil(left / 1000)}秒で次の札へ`);
   if (!box.hidden) return;
   box.hidden = false;
+  promptCue();
+  // 読み上げは札ごとに1回だけ（毎秒は読まない）
+  const live = $('take-live'),
+    say = `あと${Math.ceil(left / 1000)}秒で次の札へ`;
+  live.textContent = '';
+  requestAnimationFrame(() => (live.textContent = say));
   const bar = box.querySelector('.card-timeout-bar');
   bar.getAnimations().forEach((a) => a.cancel());
   if (!still())
@@ -2006,11 +2408,21 @@ setInterval(() => {
   if (!game) return;
   if (roomId && game.phase !== 'ended' && socket?.readyState !== 1)
     setConnectionState(socket && socket.readyState === 0 ? 'reconnecting' : 'closed');
+  // 招待URLの期限（対戦を始めると、対戦の終わりまでのびる）。期限が来ると対戦はそこで終わる
   const now = Date.now() + clockSkew,
-    end = game.phase === 'memorize' ? game.deadline : game.gameEnd || game.expires;
+    expiry = game.expiresAt ?? game.expires,
+    left = expiry - now,
+    running = game.phase === 'memorize' || game.phase === 'play',
+    soon = running && left > 0 && left <= 120000,
+    end =
+      game.phase === 'memorize'
+        ? game.deadline
+        : game.phase === 'play'
+          ? Math.min(game.gameEnd || Infinity, expiry || Infinity)
+          : expiry;
   const seconds = Math.max(0, Math.ceil((end - now) / 1000));
-  // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す
-  const clock = game.phase === 'memorize' || (game.phase === 'play' && game.gameEnd);
+  // 制限時間のない対戦では招待URLの有効期限ではなく残りの札数を出す。期限が先に来そうなら残り時間に切り替える
+  const clock = game.phase === 'memorize' || (game.phase === 'play' && (game.gameEnd || soon));
   $('timer').classList.toggle('wide-text', !clock && game.phase !== 'ended');
   setText(
     'timer',
@@ -2022,6 +2434,24 @@ setInterval(() => {
           ? `残り ${game.board.length - game.taken.length}枚`
           : `招待URLはあと${Math.ceil(seconds / 60)}分有効`,
   );
+  // 期限の2分前からは、対戦が途中で終わることを文言の行で知らせる。
+  // 分が変わったときは上書きし、ほかの知らせで消えたあとは空いたときに出し直す
+  const msg = $('game-message'),
+    warn = soon
+      ? `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限になると対戦が終わります`
+      : '';
+  if (warn !== expiryNote ? warn || msg.textContent === expiryNote : warn && !msg.textContent)
+    gameMessage(warn);
+  expiryNote = warn;
+  // 待機中に期限が近いときは、スタートの近くに書いておく
+  const hint =
+    game.phase === 'lobby' && left > 0 && left <= 600000
+      ? game.players.find((p) => p.id === playerId)?.host
+        ? `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限までにスタートすると、対戦の終わりまで期限がのびます`
+        : `招待URLの期限まであと${Math.ceil(left / 60000)}分です。期限までにスタートしないと、この部屋は使えなくなります`
+      : '';
+  setText('expiry-hint', hint);
+  $('expiry-hint').hidden = !hint;
   setText('yomi-count', game.phase === 'memorize' ? String(seconds) : '');
 }, 250);
 $('voicevox').onchange = () => {

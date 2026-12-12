@@ -7,10 +7,11 @@
 - 46音ごとの文章、画像選択・縮小、お絵描き、JSON入出力、ブラウザ下書き
 - Clerkログイン、ユーザー別のD1クラウド保存・読込・削除、同時編集の競合検知
 - 主催者のみ対戦作成・開始・終了。ゲストはログインせず最大12人で参加
+- 荒らし対策：主催者は参加者を退出させられる（その人のアカウントと通信元からは同じ対戦に入り直せない。先に接続していた参加者と同じ通信元なら、その通信元からの新しい参加だけを止める。主催者と同じ通信元のゲストは止められず、主催者に知らせる。IPv6は/64単位）。名前の制御文字・書式文字を除去（絵文字の並びは保持）。主催者の印（王冠）は名前に使えない。参加はIPごとに1分20回、対戦作成・アップロード・VOICEVOX生成・かるたの保存は利用者ごとに回数制限（超えると429とRetry-After）。保存できるかるたは1人200個まで
 - 記憶時間の後、ランダムな読み札を表示・自動読み上げ。同じ札配置で先着タップをサーバー判定
 - 全札終了、制限時間、目標枚数先取の3ルール
 - 配信画面モード：対戦画面の「配信画面にする」（または招待URLに `&view=stream`、例 `/?room=…&view=stream`）で、パソコン幅（900px以上）の全画面・16:9キャプチャ向け表示に切り替え。読み札のめくり演出、札をとった人の色と番号つき表示、順位表、結果発表。Escで戻り、設定は端末に保存
-- 終了・絶対期限（最大24時間）で招待URLを無効化。結果（名前と枚数）だけを10分間残し、その後Durable Objectの保存データとalarmを削除。URL再利用不可
+- 開始前は招待URLの期限（最大24時間）で、開始後は部屋の期限で終了。期限は札を読む・とるたび、止まっていた読み上げが再開したときに「今から10分後」まで延び、覚える時間の終わりから2時間30分が上限。終了後は招待URLが無効になり、結果（名前と枚数）だけを10分間残し、その後Durable Objectの保存データとalarmを削除。URL再利用不可
 - 録音・アップロード音声をR2に保存して再生。音声クレジット表示、端末音声の種類・速度選択
 - オプションのVOICEVOXエンジンで自動生成。指定クレジット付き37キャラクターを許可リスト化
 - 日本語WASM音声生成：piper-plus + ONNX Runtime Web、Worker上でローカル推論、R2に保存
@@ -56,11 +57,11 @@ npm run dev
 npx wrangler login
 npx wrangler r2 bucket create its-my-karta-media
 npx wrangler d1 create its-my-karta-db
-# database_name が作成したD1名と一致することを確認（database_idで固定することも可能）
+# database_name が作成したD1名と一致することを確認（database_idで固定してもよい）
 npx wrangler secret put CLERK_PUBLISHABLE_KEY
 npx wrangler secret put CLERK_JWT_KEY
 npx wrangler secret put CLERK_AUTHORIZED_PARTIES
-npx wrangler secret put RATE_SALT   # ランダムな長い文字列（事前登録のレート制限ハッシュ用）
+npx wrangler secret put RATE_SALT   # ランダムな長い文字列（IP・利用者IDのハッシュ用。レート制限と退出者の記録）
 npm run db:migrate:remote
 npm run deploy
 ```

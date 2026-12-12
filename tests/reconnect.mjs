@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { setup } from './harness.mjs';
-const { mf, tokens } = await setup();
+const { mf, tokens } = await setup({ joinLimit: 1000 });
 let browser;
 try {
   const base = (await mf.ready).origin;
@@ -62,7 +62,7 @@ try {
   let sockets = [];
   await guest.routeWebSocket(/\/ws\?/, (ws) => {
     sockets.push(ws);
-    const server = ws.connectToServer();
+    const server = (ws.server = ws.connectToServer());
     ws.onMessage((m) => !ws.hole && server.send(m));
     server.onMessage((m) => !ws.hole && ws.send(m));
     ws.onClose((code, reason) => server.close({ code, reason }).catch(() => {}));
@@ -140,6 +140,31 @@ try {
     .waitFor({ timeout: 25000 });
   assert.ok(Date.now() - holed <= 24000, 'heartbeat timeout within ping + pong windows');
   await recovered(holed, 30000);
+  // 1d. Half-open again, and the player taps: no answer within 3 s → immediate ping → no answer
+  // within 3 s more → reconnecting, well before the next heartbeat.
+  await guest.locator('#board button:not(:disabled)[aria-disabled="false"]').first().waitFor();
+  sockets.forEach((ws) => (ws.hole = true));
+  const tappedAt = Date.now();
+  await guest.locator('#board button:not(:disabled)[aria-disabled="false"]').first().click();
+  await guest
+    .locator('#game-message')
+    .filter({ hasText: '接続が切れました。つなぎ直しています…' })
+    .waitFor({ timeout: 8000 });
+  assert.ok(Date.now() - tappedAt <= 8000, 'a tap without an answer is noticed within ~6 s');
+  await recovered(tappedAt, 20000);
+  // 1e. The server gave up on the socket (code 4001, idle sweep): resume, same seat and score.
+  const before4001 = sockets.length;
+  for (const ws of sockets.splice(0)) {
+    await ws.close({ code: 4001, reason: '応答がありません' }).catch(() => {});
+    await ws.server.close({ code: 4001 }).catch(() => {});
+  }
+  const closedAt = Date.now();
+  await guest.waitForFunction(() => document.querySelector('#game.offline'), null, {
+    timeout: 5000,
+  });
+  await recovered(closedAt, 10000);
+  assert.equal(sockets.length, 1, 'resumed on a new socket after 4001');
+  assert.ok(before4001 >= 1);
   // 2. Host reload mid-play: confirmation, then the same player (score, host role) comes back.
   await host.reload();
   assert.ok(host.dialogs.includes('beforeunload'), 'mid-game reload asks for confirmation');
@@ -209,9 +234,69 @@ try {
   assert.equal(await after.locator('#player-name').isVisible(), false);
   assert.equal(await after.locator('#game').isVisible(), false);
   assert.equal(new URL(after.url()).searchParams.has('room'), false);
+  // 7. A lobby that expires before any card is read: no ranking, an "expired" message.
+  const host2 = await page();
+  await host2.goto(base);
+  await host2.locator('#login').click();
+  await host2.getByText('テスト利用者', { exact: true }).waitFor();
+  await host2.locator('#demo').click();
+  await host2.locator('#play-tab').click();
+  await host2.locator('#player-name').fill('主催者');
+  await host2.locator('#create-room').click();
+  await host2.locator('#start-game').waitFor({ state: 'visible' });
+  const invite2 = await host2.locator('#invite').inputValue();
+  const guest2 = await page(tokens.user_other);
+  await guest2.goto(invite2);
+  await guest2.locator('#player-name').fill('まつ人');
+  await guest2.locator('#join-room').click();
+  await host2.locator('#players').getByText('まつ人', { exact: false }).waitFor();
+  // The host can remove a player (confirm first); the removed page does not reconnect.
+  const guest3 = await page(tokens.user_other);
+  await guest3.goto(invite2);
+  await guest3.locator('#player-name').fill('あばれる');
+  await guest3.locator('#join-room').click();
+  const kickButton = host2.getByRole('button', { name: 'あばれるさんを退出させる' });
+  await kickButton.waitFor();
+  assert.equal(await host2.getByRole('button', { name: 'まつ人さんを退出させる' }).count(), 1);
+  assert.equal(await host2.locator('#players .kick').count(), 2, 'not on the host row');
+  await guest3.locator('#players').getByText('まつ人', { exact: false }).waitFor();
+  assert.equal(await guest3.locator('#players .kick').count(), 0, 'guests see no kick buttons');
+  assert.equal(await guest2.locator('#players .kick').count(), 0);
+  await kickButton.click();
+  assert.ok(host2.dialogs.includes('confirm'));
+  await guest3
+    .locator('#setup-title')
+    .filter({ hasText: '主催者によって退出になりました' })
+    .waitFor();
+  assert.equal(await guest3.locator('#game').isVisible(), false);
+  assert.equal(await guest3.locator('#create-room').isVisible(), false);
+  await host2.locator('#players').getByText('あばれる').waitFor({ state: 'detached' });
+  await guest3.waitForTimeout(2500);
+  assert.equal(
+    await guest3.evaluate(
+      (id) => sessionStorage.getItem('karuta-resume:' + id),
+      new URL(invite2).searchParams.get('room'),
+    ),
+    null,
+  );
+  assert.doesNotMatch(await guest3.locator('#notice-text').innerText(), /つなぎ直しています/);
+  const ns = await mf.getDurableObjectNamespace('ROOMS');
+  await ns
+    .get(ns.idFromString(new URL(invite2).searchParams.get('room')))
+    .fetch('https://room/__expiry');
+  for (const p of [host2, guest2]) {
+    await p.locator('#results').waitFor({ state: 'visible' });
+    assert.equal(
+      await p.locator('#results h2').innerText(),
+      '対戦が始まらないまま、有効期限が切れました',
+    );
+    assert.equal(await p.locator('#results .ranking').count(), 0);
+    assert.doesNotMatch(await p.locator('#results').innerText(), /最多|引き分け|勝ち/);
+    assert.match(await p.locator('#take-live').innerText(), /有効期限が切れました/);
+  }
   assert.deepEqual(errors, []);
   console.log(
-    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) recover, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
+    'PASS reconnect: offline drop resumes with score, offline-without-close and silent dead socket (heartbeat) and unanswered tap (probe) recover, server idle close (4001) resumes the seat, host kick (confirm, no reconnect), expired-before-start screen, results from the final snapshot after ending offline, no host form on closed invites, host reload keeps host role and can end, beforeunload confirm, wrong token rejected, started/finished invite states, ?room= stripped after the end',
   );
 } finally {
   await browser?.close();

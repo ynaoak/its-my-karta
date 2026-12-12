@@ -1,4 +1,5 @@
 import { body, json, assert, readLimited, HttpError, type Env } from './types';
+import { clientIp, hashHex, insertIfUnder } from './rateLimit';
 import { securityHeaders, noindexRewriter } from './seo';
 
 const PLANS = ['set', 'speaker', 'undecided'];
@@ -67,22 +68,6 @@ export function validateSetRequest(b: any): SetRequest {
 }
 
 // Keyed with RATE_SALT when set (HMAC-SHA-256); plain SHA-256 otherwise.
-async function hashHex(text: string, salt?: string) {
-  const data = new TextEncoder().encode(text);
-  let digest: ArrayBuffer;
-  if (salt) {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(salt),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign'],
-    );
-    digest = await crypto.subtle.sign('HMAC', key, data);
-  } else digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, '0')).join('');
-}
-
 export async function cleanupHits(db: D1Database, now = Date.now()) {
   await db
     .prepare('DELETE FROM set_request_hits WHERE at < ?')
@@ -91,17 +76,12 @@ export async function cleanupHits(db: D1Database, now = Date.now()) {
 }
 
 async function recordHit(req: Request, env: Env, now: number) {
-  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  // IPv6 by /64, so rotating addresses inside one allocation counts as one client.
+  const ip = clientIp(req);
   const key = await hashHex(ip + ':' + new Date(now).toISOString().slice(0, 10), env.RATE_SALT);
   await cleanupHits(env.DB, now);
-  // Insert first, then count including this hit, so concurrent requests cannot slip past the limit.
-  await env.DB.prepare('INSERT INTO set_request_hits (key, at) VALUES (?, ?)').bind(key, now).run();
-  const row = await env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM set_request_hits WHERE key = ? AND at >= ?',
-  )
-    .bind(key, now - RATE_WINDOW_MS)
-    .first<{ n: number }>();
-  return (row?.n ?? 0) <= RATE_LIMIT;
+  // Counted and recorded in one statement; a rejected request writes nothing.
+  return insertIfUnder(env.DB, key, now, RATE_WINDOW_MS, RATE_LIMIT);
 }
 
 function errorCode(e: HttpError) {

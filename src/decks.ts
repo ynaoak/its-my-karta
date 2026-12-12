@@ -1,6 +1,10 @@
+import { rateLimit } from './rateLimit';
 import { assert, body, cards, checkMedia, json, type Env } from './types';
+/** Saved decks per account; deleting old ones frees room. */
+export const MAX_DECKS = 200;
 export async function decks(req: Request, env: Env, owner: string, path: string) {
   assert(env.DB, 'D1が未設定です', 503);
+  if (req.method === 'POST' || req.method === 'PUT') await rateLimit(env, 'decks', owner);
   const id = path.split('/')[3];
   const url = new URL(req.url);
   if (!id && req.method === 'GET') {
@@ -38,11 +42,17 @@ export async function decks(req: Request, env: Env, owner: string, path: string)
     await checkMedia(env, list);
     const key = crypto.randomUUID(),
       now = Date.now();
-    await env.DB.prepare(
-      'INSERT INTO decks(id,owner_user_id,title,cards_json,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+    // The count and the insert are one statement, so parallel saves cannot pass the cap.
+    const result = await env.DB.prepare(
+      'INSERT INTO decks(id,owner_user_id,title,cards_json,created_at,updated_at) SELECT ?1,?2,?3,?4,?5,?5 WHERE (SELECT COUNT(*) FROM decks WHERE owner_user_id=?2) < ?6',
     )
-      .bind(key, owner, b.title.trim(), JSON.stringify(list), now, now)
+      .bind(key, owner, b.title.trim(), JSON.stringify(list), now, MAX_DECKS)
       .run();
+    assert(
+      result.meta.changes === 1,
+      `保存できるかるたは${MAX_DECKS}個までです。使わないかるたを削除してから保存してください`,
+      409,
+    );
     return json(
       {
         id: key,

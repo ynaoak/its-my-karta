@@ -1,7 +1,25 @@
 import { publicPage } from './seo';
 import { user, sameOrigin, clerkDomain } from './auth';
 import { decks } from './decks';
-import { body, cards, checkMedia, rules, json, assert, HttpError, type Env } from './types';
+import {
+  body,
+  cards,
+  checkMedia,
+  rules,
+  json,
+  assert,
+  errorResponse,
+  HttpError,
+  type Env,
+} from './types';
+import { rateLimit, clientIp, hashHex } from './rateLimit';
+/** Salted hashes of the client address and account, so a room can ban a removed player. */
+async function clientKeys(env: Env, req: Request, who: string | null) {
+  return {
+    client: await hashHex('client:' + clientIp(req), env.RATE_SALT),
+    ...(who ? { userKey: await hashHex('user:' + who, env.RATE_SALT) } : {}),
+  };
+}
 import { upload, serve } from './media';
 import { voicevox } from './voicevox';
 import { setRequests, cleanupHits } from './setRequests';
@@ -29,7 +47,7 @@ export default {
       if (p.startsWith('/api/media/') && (req.method === 'GET' || req.method === 'HEAD'))
         return await serve(req, env, p.slice('/api/media/'.length));
       if (p.startsWith('/api/upload/') && req.method === 'POST') {
-        await user(req, env);
+        await rateLimit(env, 'upload', (await user(req, env))!);
         return json({ url: await upload(req, env, p.split('/')[3]) }, 201);
       }
       if (p === '/api/decks' || /^\/api\/decks\/[^/]+$/.test(p))
@@ -96,8 +114,9 @@ export default {
         return new Response(obj.body, { headers: h });
       }
       if (p === '/api/rooms' && req.method === 'POST') {
-        const owner = await user(req, env),
-          b = await body(req);
+        const owner = (await user(req, env))!;
+        await rateLimit(env, 'rooms', owner);
+        const b = await body(req);
         const list = cards(b.cards, 2),
           r = rules(b.rules);
         assert(r.mode !== 'target' || r.target <= list.length, '目標枚数が札の枚数を超えています');
@@ -130,13 +149,18 @@ export default {
         }
         const room = env.ROOMS.get(roomId);
         if (match[2] === 'join' && req.method === 'POST') {
+          await rateLimit(env, 'join', clientIp(req));
           const who = await user(req, env, true),
             b = await body(req);
           return room.fetch(
             new Request('https://room/join', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: b.name, user: who }),
+              body: JSON.stringify({
+                name: b.name,
+                user: who,
+                ...(await clientKeys(env, req, who)),
+              }),
             }),
           );
         }
@@ -149,7 +173,11 @@ export default {
             new Request('https://room/resume', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ playerId: b.playerId, resume: b.resume }),
+              body: JSON.stringify({
+                playerId: b.playerId,
+                resume: b.resume,
+                ...(await clientKeys(env, req, null)),
+              }),
             }),
           );
         }
@@ -161,7 +189,7 @@ export default {
       }
       return json({ error: '見つかりません' }, 404);
     } catch (e) {
-      if (e instanceof HttpError) return json({ error: e.message }, e.status);
+      if (e instanceof HttpError) return errorResponse(e);
       console.error(e);
       return json({ error: '処理に失敗しました。設定と接続を確認してください' }, 500);
     }
