@@ -1799,8 +1799,16 @@ function fitPlayers() {
   const list = $('players'),
     n = list.children.length,
     measure = document.body.classList.contains('stream-mode') && !$('game').hidden,
-    big = measure && $('game').classList.contains('big-deck');
-  const steps = measure ? ['', 'line', 'many', 'tight', 'two', 'two tight'] : [n > 8 ? 'many' : ''];
+    big = measure && $('game').classList.contains('big-deck'),
+    game = $('game'),
+    text = $('prompt-text');
+  // 札が多い配信画面では、行の上下の余白を詰めない段階（詰める前・2列）を使わない。読み札の文の長さで
+  // 詰めるかどうかを変えると、札ごとに順位表の位置と行の高さが変わってしまうので、画面の大きさと人数だけで段階が決まるようにする
+  const steps = measure
+    ? big
+      ? ['', 'line', 'tight', 'two tight']
+      : ['', 'line', 'many', 'tight', 'two', 'two tight']
+    : [n > 8 ? 'many' : ''];
   // 札が多い配信画面で2列で詰めても入らないときは、左の列が広ければ3列にして全員を見せる（見ている人は送れない）
   if (big) steps.push('three tight');
   const apply = (step) => {
@@ -1810,10 +1818,14 @@ function fitPlayers() {
     list.classList.toggle('two-col', /^(two|three)/.test(step));
     list.classList.toggle('three-col', step.startsWith('three'));
   };
-  const fits = () => list.scrollHeight <= list.clientHeight + 1,
-    game = $('game'),
-    text = $('prompt-text');
+  // 札が多い配信画面では、端数で最後の行の下の縁が1〜2pxほど切れるときも入っていないとみなす
+  const over = () =>
+      Math.max(0, ...[...list.children].map((r) => r.getBoundingClientRect().bottom)) -
+      list.getBoundingClientRect().bottom,
+    fits = () => list.scrollHeight <= list.clientHeight + 1 && (!big || over() <= 0.5);
   list.style.minHeight = '';
+  list.style.marginTop = '';
+  game.classList.remove('snug');
   game.style.removeProperty('--yomi-give');
   let at = 0,
     room = 0;
@@ -1832,45 +1844,47 @@ function fitPlayers() {
   // 3列にしたときは、2列のときの順位表の高さのままにして、読み札の欄は広げない。
   // 広げると、2列で入る高さに変わったところで読み札の文が急に小さくなる段差ができる
   if (steps[at].startsWith('three')) list.style.minHeight = room + 'px';
+  if (fits()) return;
   // いちばん詰めても入らないときは、読み札の文が14px以上で2行以上（または全文）見える間だけ、
   // 読み札の欄の最低の高さを順位表に譲る（見ている人は順位表を送れない）。譲る量は文が14pxになるところまでにして、
   // 高さが変わっても文の大きさが急に変わらないようにする
-  if (!fits()) {
-    const need = Math.ceil(list.scrollHeight - list.clientHeight),
-      give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
-      ok = () => {
-        const cs = getComputedStyle(text),
-          lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
-        return (
-          parseFloat(cs.fontSize) >= 14 &&
-          (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
-        );
-      };
-    let lo = 0,
-      hi = need;
-    if ((give(hi), ok())) return;
+  const need = Math.ceil(Math.max(list.scrollHeight - list.clientHeight, over())),
+    give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
+    ok = () => {
+      const cs = getComputedStyle(text),
+        lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+      return (
+        parseFloat(cs.fontSize) >= 14 &&
+        (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
+      );
+    };
+  let lo = 0,
+    hi = need;
+  if ((give(hi), ok())) lo = hi;
+  else
     while (hi - lo > 1) {
       const mid = (lo + hi) >> 1;
       if ((give(mid), ok())) lo = mid;
       else hi = mid;
     }
-    if (lo) return give(lo);
+  if (lo === need && fits()) return;
+  if (lo) give(lo);
+  else {
     game.style.removeProperty('--yomi-give');
-    return fitPrompt();
+    fitPrompt();
   }
-  // 札が多い配信画面では、行の上下の余白だけを詰めた段階（詰める・2列で詰める）のほうが読み札の文を大きくできるなら、
-  // そちらにする。入るかどうかだけで決めると、高さが1px増えて詰めない段階が入ったとたんに、読み札の欄が
-  // 最低の高さまで縮んで文が急に小さくなる段差ができる。文がCSSの大きさのまま入っているときは詰めても
-  // 大きくならないので測らない。名前の折り返しや列の数は、札ごとに変わらないよう文の大きさでは変えない
-  const tighter = { many: 'tight', two: 'two tight' }[steps[at]];
-  if (!tighter) return;
-  const font = () => (fitPrompt(), parseFloat(getComputedStyle(text).fontSize)),
-    roomy = font();
-  if (!text.closest('.yomi-front').classList.contains('squeezed')) return;
-  apply(tighter);
-  if (fits() && font() > roomy + 0.3) return;
-  apply(steps[at]);
-  fitPrompt();
+  // それでも入らないとき（高さの低い窓で知らせと音声のクレジットが出ているときなど）は、「もう一度聞く」を見た目だけ隠し、
+  // 順位表をその場所まで上へ広げる（隠したボタンは押せない。配信をやめる（Esc）と戻る）。読み札の欄の大きさは変えないので、
+  // 文の大きさは隠す前と同じまま（高さが1px変わって隠すかどうかが変わっても、文が急に大きく・小さくならない）
+  const replay = $('replay');
+  // （キーボードで「もう一度聞く」を選んでいる間は隠さない）
+  if (replay.hidden || document.activeElement === replay || fits()) return;
+  const shift = list.getBoundingClientRect().top - replay.getBoundingClientRect().top,
+    rest = list.offsetHeight;
+  if (shift <= 0) return;
+  game.classList.add('snug');
+  list.style.marginTop = parseFloat(getComputedStyle(list).marginTop) - shift + 'px';
+  list.style.minHeight = rest + shift + 'px';
 }
 addEventListener('resize', fitPlayers);
 // 期限の知らせや文言の行が出るなどして順位表の枠の高さが変わったときも、次の描画の前にはかり直す

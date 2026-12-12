@@ -863,7 +863,8 @@ try {
         getComputedStyle(kick.querySelector('.material-symbols-outlined')).display,
         getComputedStyle(kick.querySelector('.kick-mark'), '::before').content.includes('×'),
         kick.innerText.includes('person_remove'),
-        r.right <= row.right + 1 && r.height <= row.height,
+        // 詰めた行では退出ボタン（24px四方）が行の間にはみ出してよい（上下の行のボタンとは重ならない）
+        r.right <= row.right + 1 && r.top >= row.top - 3 && r.bottom <= row.bottom + 3,
       ];
     }),
     [false, 'none', true, false, true],
@@ -1286,6 +1287,96 @@ try {
       `${width}x${height} note=${noted} ${JSON.stringify(state)}`,
     );
   }
+  // さらに低い窓（1280x500・1366x520・1920x500）で音声のクレジットと3行の知らせと45字ほどの読み札が出ていても、
+  // 「もう一度聞く」を見た目だけ隠して12人全員の行を順位表の枠の中に見せる。読み札の文は12px以上で2行以上（または全文）見え、
+  // 隠しても文の大きさは変わらない
+  await setReading(said45);
+  await setCredit('VOICEVOX:春日部つむぎ');
+  await note(longNote);
+  for (const [width, height] of [
+    [1280, 500],
+    [1366, 520],
+    [1920, 500],
+  ]) {
+    // 札は時間で進むことがあるので、測る前に読み札を置き直して合わせ直す
+    let state;
+    for (let i = 0; i < 4; i++) {
+      await big.locator('#yomi-flip:not(.is-back)').waitFor();
+      await setReading(said45);
+      await resizeTo(width, height);
+      state = await readingState();
+      if (state.len > 40) break;
+    }
+    const shown = await big.evaluate(() => {
+      const list = document.getElementById('players'),
+        box = list.getBoundingClientRect(),
+        replay = document.getElementById('replay'),
+        game = document.getElementById('game'),
+        t = document.getElementById('prompt-text'),
+        // 読み札の文の大きさは札の欄の大きさで決まるので、隠す前と札の欄の大きさを比べる
+        font = () => [t.closest('.yomi-front').getBoundingClientRect().height, t.clientHeight],
+        snug = font();
+      // 順位表の広げ方を外して測り、元に戻す
+      game.classList.remove('snug');
+      const { marginTop, minHeight } = list.style;
+      list.style.marginTop = list.style.minHeight = '';
+      const before = font();
+      list.style.marginTop = marginTop;
+      list.style.minHeight = minHeight;
+      game.classList.add('snug');
+      return {
+        n: list.children.length,
+        inside: [...list.children].every((e) => {
+          const r = e.getBoundingClientRect();
+          return r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.bottom <= innerHeight;
+        }),
+        replayHidden: getComputedStyle(replay).visibility === 'hidden',
+        same: Math.abs(snug[0] - before[0]) < 0.5 && snug[1] === before[1],
+      };
+    });
+    assert.ok(
+      shown.n === 12 &&
+        shown.inside &&
+        shown.replayHidden &&
+        shown.same &&
+        state.len > 40 &&
+        state.font >= 12 &&
+        // 2行目は行の上下のあきの中で1pxほど欠けることがある（字は切れない）
+        state.lines >= 1.9,
+      `${width}x${height} ${JSON.stringify({ shown, state })}`,
+    );
+  }
+  // 高さに余裕があれば「もう一度聞く」は隠さない
+  await resizeTo(1280, 720);
+  assert.equal(
+    await big.evaluate(() => getComputedStyle(document.getElementById('replay')).visibility),
+    'visible',
+  );
+  await note('');
+  // 札ごとに読み札の長さが変わっても、順位表の位置と詰め方（行の高さ）は変わらない
+  for (const [width, height] of [
+    [1280, 720],
+    [1920, 1080],
+  ])
+    for (const credit of ['', 'VOICEVOX:春日部つむぎ']) {
+      await setCredit(credit);
+      await resizeTo(width, height);
+      const seen = new Set();
+      for (const len of [12, 27, 41, 53, 19]) {
+        await big.locator('#yomi-flip:not(.is-back)').waitFor();
+        await setReading([...said45.repeat(2)].slice(0, len).join(''));
+        await big.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
+        await big.waitForTimeout(200);
+        seen.add(
+          await big.evaluate(() => {
+            const list = document.getElementById('players');
+            return `${Math.round(list.getBoundingClientRect().top)} ${list.className} ${Math.round(list.children[0].getBoundingClientRect().height * 10)}`;
+          }),
+        );
+      }
+      assert.equal(seen.size, 1, `${width}x${height} credit=${!!credit} ${[...seen]}`);
+    }
+  await setCredit('');
   // 対戦中の見出し（読み札）は、札の文の長さによらず見た目だけ外す（札ごとに出たり消えたりしない）。
   // 読み上げには残る
   await setCredit('');

@@ -2034,6 +2034,11 @@ body.stream-mode {
 .stream-mode #game.big-deck #game-message {
   font-size: clamp(14px, calc(var(--u) * 1.1), 22px);
 }
+/* 高さの低い窓で順位表がどうしても入らないときは、fitPlayers が snug を付けて「もう一度聞く」を見た目だけ隠し、
+   順位表をその場所まで広げる（読み札の欄の大きさは変えない） */
+.stream-mode #game.big-deck.snug .yomi > #replay {
+  visibility: hidden;
+}
 .stream-mode #game.big-deck #prompt-text {
   line-height: 1.4;
 }
