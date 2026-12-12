@@ -1414,6 +1414,39 @@ try {
       }
       assert.equal(seen.size, 1, `${width}x${height} credit=${!!credit} ${[...seen]}`);
     }
+  // 順位表が入りきらない低い窓（1920x440、音声のクレジットと3行の知らせが出ている1280x515）でも、短い札と長い札とで
+  // 順位表の位置と「もう一度聞く」を隠すかどうかは変わらない（譲る量を札の文の長さで変えない）
+  for (const [width, height, noted] of [
+    [1920, 440, false],
+    [1280, 515, true],
+  ]) {
+    await setCredit(noted ? 'VOICEVOX:春日部つむぎ' : '');
+    await note(noted ? longNote : '');
+    await resizeTo(width, height);
+    const seen = {};
+    for (const len of [10, 100]) {
+      const reading = [...said45.repeat(3)].slice(0, len).join('');
+      for (let i = 0; i < 4; i++) {
+        await big.locator('#yomi-flip:not(.is-back)').waitFor();
+        await setReading(reading);
+        await big.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
+        await big.waitForTimeout(200);
+        const state = await big.evaluate(() => {
+          const list = document.getElementById('players');
+          return {
+            text: document.getElementById('prompt-text').textContent,
+            top: Math.round(list.getBoundingClientRect().top),
+            snug: document.getElementById('game').classList.contains('snug'),
+            replay: getComputedStyle(document.getElementById('replay')).visibility,
+          };
+        });
+        seen[len] = { top: state.top, snug: state.snug, replay: state.replay };
+        if (state.text === reading) break;
+      }
+    }
+    assert.deepEqual(seen[100], seen[10], `${width}x${height} note=${noted}`);
+  }
+  await note('');
   await setCredit('');
   // 対戦中の見出し（読み札）は、札の文の長さによらず見た目だけ外す（札ごとに出たり消えたりしない）。
   // 読み上げには残る

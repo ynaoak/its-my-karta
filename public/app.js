@@ -1793,6 +1793,8 @@ function renderPlayers(b) {
         .find(Boolean);
   (next || $('players')).focus({ preventScroll: !next });
 }
+// 読み札のいちばん長い文（200字）の代わり。順位表に譲る量を札の文によらず決めるときに測る
+const LONGEST_READING = 'ながい よみふだの ぶんしょうを ためしに はかる '.repeat(9).slice(0, 200);
 // 配信画面では、順位表が枠からはみ出す間だけ「名前2行→1行→詰める→さらに詰める→2列→2列で詰める」と段階を上げる。
 // 毎回いちばん読みやすい段階から測り直すので、同じ大きさなら同じ段階に落ち着く（行き来しない）
 function fitPlayers() {
@@ -1847,7 +1849,9 @@ function fitPlayers() {
   if (fits()) return;
   // いちばん詰めても入らないときは、読み札の文が14px以上で2行以上（または全文）見える間だけ、
   // 読み札の欄の最低の高さを順位表に譲る（見ている人は順位表を送れない）。譲る量は文が14pxになるところまでにして、
-  // 高さが変わっても文の大きさが急に変わらないようにする
+  // 高さが変わっても文の大きさが急に変わらないようにする。
+  // 譲る量は、いま出ている札ではなく、いちばん長い読み札（200字）で決める。札の文の長さで譲る量を変えると、
+  // 札ごとに順位表の位置や「もう一度聞く」を隠すかどうかが変わってしまう。いまの札の文は、決まった欄の中で大きさを合わせる
   const need = Math.ceil(Math.max(list.scrollHeight - list.clientHeight, over())),
     give = (px) => (game.style.setProperty('--yomi-give', px + 'px'), fitPrompt()),
     ok = () => {
@@ -1857,7 +1861,14 @@ function fitPlayers() {
         parseFloat(cs.fontSize) >= 14 &&
         (text.scrollHeight <= text.clientHeight + 1 || text.clientHeight + 1 >= lh * 2)
       );
-    };
+    },
+    // 文の字の節（テキストノード）はそのままに中身だけを差し替えて測り、描く前に戻す（読み上げの欄には同じ文のまま届く）
+    node = text.childNodes.length === 1 && text.firstChild.nodeType === 3 ? text.firstChild : null,
+    shown = { data: node?.data, className: text.className, scrollTop: text.scrollTop };
+  if (node) {
+    node.data = LONGEST_READING;
+    text.className = 'len-l spaced';
+  }
   let lo = 0,
     hi = need;
   if ((give(hi), ok())) lo = hi;
@@ -1867,12 +1878,17 @@ function fitPlayers() {
       if ((give(mid), ok())) lo = mid;
       else hi = mid;
     }
-  if (lo === need && fits()) return;
+  if (node) {
+    node.data = shown.data;
+    text.className = shown.className;
+  }
   if (lo) give(lo);
   else {
     game.style.removeProperty('--yomi-give');
     fitPrompt();
   }
+  text.scrollTop = shown.scrollTop;
+  if (lo === need && fits()) return;
   // それでも入らないとき（高さの低い窓で知らせと音声のクレジットが出ているときなど）は、「もう一度聞く」を見た目だけ隠し、
   // 順位表をその場所まで上へ広げる（隠したボタンは押せない。配信をやめる（Esc）と戻る）。読み札の欄の大きさは変えないので、
   // 文の大きさは隠す前と同じまま（高さが1px変わって隠すかどうかが変わっても、文が急に大きく・小さくならない）
