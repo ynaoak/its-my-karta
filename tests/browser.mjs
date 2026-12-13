@@ -17,12 +17,12 @@ try {
     args: ['--no-sandbox'],
   });
   const errors = [];
-  async function page() {
+  async function page(token = tokens.user_host) {
     const context = await browser.newContext();
     const p = await context.newPage();
     p.on('pageerror', (e) => errors.push(e.message));
     p.on('dialog', (d) => d.accept());
-    await installClerkFixture(p, tokens.user_host);
+    await installClerkFixture(p, token);
     await p.route('https://fonts.googleapis.com/**', (r) => r.abort());
     return p;
   }
@@ -76,6 +76,135 @@ try {
   assert.equal(await host.locator('#deck-title').inputValue(), '競合でも保持する編集');
   await host.locator('#copy-cloud').click();
   await host.locator('#notice').filter({ hasText: 'クラウドに保存しました' }).waitFor();
+  checks++;
+  // Network failures, HTML error pages and bad files all surface Japanese messages, never raw errors.
+  {
+    const notice = (p) => p.locator('#notice-text');
+    const failing = await page();
+    await failing.goto(base);
+    await failing.locator('#login').click();
+    await failing.getByText('テスト利用者', { exact: true }).waitFor();
+    await failing.locator('#demo').click();
+    await failing.route('**/api/decks', (r) => r.abort('connectionfailed'));
+    await failing.locator('#save-cloud').click();
+    await notice(failing)
+      .filter({ hasText: '通信できませんでした。接続を確認してもう一度お試しください' })
+      .waitFor();
+    assert.doesNotMatch(await notice(failing).innerText(), /Failed to fetch/);
+    await failing.unroute('**/api/decks');
+    await failing.route('**/api/decks', (r) =>
+      r.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: '<html><body>Bad Gateway</body></html>',
+      }),
+    );
+    await failing.locator('#save-cloud').click();
+    await notice(failing).filter({ hasText: '通信エラー 502' }).waitFor();
+    assert.doesNotMatch(await notice(failing).innerText(), /Unexpected token|JSON/);
+    await failing.unroute('**/api/decks');
+    // Import: not JSON, null, and a card that is null.
+    for (const text of ['これはJSONではありません', 'null', '{"title":"x","cards":[null]}']) {
+      await failing.locator('#import').setInputFiles({
+        name: 'karuta.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(text),
+      });
+      await notice(failing)
+        .filter({ hasText: /^(かるたのファイルの形式が正しくありません|札の形式が不正です)$/ })
+        .waitFor();
+      await failing.evaluate(() => document.getElementById('notice-close').click());
+      await notice(failing).filter({ hasText: /^$/ }).waitFor({ state: 'attached' });
+    }
+    await failing.locator('#image-file').setInputFiles({
+      name: 'broken.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('not really a png'),
+    });
+    await notice(failing)
+      .filter({ hasText: '画像を読み込めません。別の画像を選んでください' })
+      .waitFor();
+    await failing.context().close();
+  }
+  checks++;
+  // Cloud list: row buttons are named after the deck; focus moves to a sensible button after delete / load more.
+  {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const img = (
+      await (
+        await api('/api/upload/image', { method: 'POST', raw: png, user: 'user_other' })
+      ).json()
+    ).url;
+    const make = async (user, title) => {
+      const r = await api('/api/decks', {
+        method: 'POST',
+        user,
+        data: { title, cards: [{ kana: 'あ', text: 'あさ', image: img }] },
+      });
+      assert.equal(r.status, 201);
+    };
+    for (const t of ['いち', 'にい', 'さん']) {
+      await make('user_other', t);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const lister = await page(tokens.user_other);
+    await lister.goto(base);
+    await lister.locator('#login').click();
+    await lister.locator('.deck-row').nth(2).waitFor();
+    // Newest first: さん, にい, いち
+    const names = await lister
+      .locator('.deck-row button')
+      .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+    assert.deepEqual(names, [
+      '「さん」を開く',
+      '「さん」を削除',
+      '「にい」を開く',
+      '「にい」を削除',
+      '「いち」を開く',
+      '「いち」を削除',
+    ]);
+    const focusedLabel = () =>
+      lister.evaluate(
+        () => document.activeElement?.getAttribute('aria-label') || document.activeElement?.id,
+      );
+    // Delete the middle row: focus lands on the next row's delete button.
+    await lister.getByRole('button', { name: '「にい」を削除' }).click();
+    await lister.locator('#notice-text').filter({ hasText: '削除しました' }).waitFor();
+    assert.equal(await focusedLabel(), '「いち」を削除');
+    // Delete the last row: focus lands on the previous row.
+    await lister.getByRole('button', { name: '「いち」を削除' }).click();
+    await lister.locator('.deck-row').nth(1).waitFor({ state: 'detached' });
+    assert.equal(await focusedLabel(), '「さん」を削除');
+    // Delete the only row: focus lands on the refresh button.
+    await lister.getByRole('button', { name: '「さん」を削除' }).click();
+    await lister.locator('.deck-row').first().waitFor({ state: 'detached' });
+    assert.equal(await focusedLabel(), 'refresh-cloud');
+    // 21 more decks: the last page loads and focus moves to its first new row.
+    for (let i = 0; i < 22; i++) {
+      await make('user_limit', 'デッキ' + String(i).padStart(2, '0'));
+    }
+    const pager = await page(tokens.user_limit);
+    await pager.goto(base);
+    await pager.locator('#login').click();
+    await pager.locator('.deck-row').nth(19).waitFor();
+    assert.equal(await pager.locator('#more-cloud').isVisible(), true);
+    await pager.locator('#more-cloud').click();
+    await pager.locator('.deck-row').nth(21).waitFor();
+    assert.equal(await pager.locator('#more-cloud').isVisible(), false);
+    assert.equal(
+      await pager.evaluate(
+        () =>
+          document.activeElement ===
+          document.querySelectorAll('.deck-row')[20].querySelector('button'),
+      ),
+      true,
+    );
+    await lister.context().close();
+    await pager.context().close();
+  }
   checks++;
   await host.locator('#play-tab').click();
   await host.locator('#player-name').fill('主催者');
@@ -773,6 +902,16 @@ try {
       list.push({ ws, states });
     }
   };
+  // 札が読まれていて、時間切れまで3秒以上ある最新の状態を待つ（時間切れの直後に札を取りにいって、
+  // 次の札までの間（札のない状態）に当たらないようにする）
+  const liveCard = async (bot) => {
+    for (let i = 0; i < 500; i++) {
+      const s = bot.states.at(-1);
+      if (s?.prompt && s.cardTimeoutAt - Date.now() > 3000) return s;
+      await big.waitForTimeout(100);
+    }
+    assert.fail('no live card');
+  };
   const addBots = async (n) => {
     await joinBots(bigRoom.id, n, bigBots);
     await big.locator('#players .player').nth(bigBots.length).waitFor();
@@ -1093,7 +1232,7 @@ try {
     [false, true],
   );
   {
-    const now = bigBots[1].states.at(-1);
+    const now = await liveCard(bigBots[1]);
     bigBots[1].ws.send(
       JSON.stringify({
         type: 'tap',
@@ -1415,7 +1554,7 @@ try {
       assert.equal(seen.size, 1, `${width}x${height} credit=${!!credit} ${[...seen]}`);
     }
   // 順位表が入りきらない低い窓（1920x440、音声のクレジットと3行の知らせが出ている1280x515）でも、短い札と長い札とで
-  // 順位表の位置と「もう一度聞く」を隠すかどうかは変わらない（譲る量を札の文の長さで変えない）
+  // 順位表の位置と「もう一度聞く」を隠すかどうかは変わらない（隠すかどうかを札の文の長さで変えない）
   for (const [width, height, noted] of [
     [1920, 440, false],
     [1280, 515, true],
@@ -1445,6 +1584,31 @@ try {
       }
     }
     assert.deepEqual(seen[100], seen[10], `${width}x${height} note=${noted}`);
+    // はかり直しても（窓の大きさが変わっても）、読み札の文の中で選んだ範囲は外れない
+    assert.deepEqual(
+      await big.evaluate(() => {
+        const text = document.getElementById('prompt-text'),
+          range = document.createRange(),
+          sel = getSelection();
+        range.setStart(text.firstChild, 4);
+        range.setEnd(text.firstChild, 20);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        const before = sel.toString();
+        dispatchEvent(new Event('resize'));
+        const after = [
+          document.getElementById('game').classList.contains('snug'),
+          sel.toString() === before,
+          sel.anchorNode === text.firstChild,
+          sel.anchorOffset,
+          sel.focusOffset,
+        ];
+        sel.removeAllRanges();
+        return after;
+      }),
+      [true, true, true, 4, 20],
+      `${width}x${height} note=${noted}`,
+    );
   }
   await note('');
   await setCredit('');
@@ -1570,7 +1734,7 @@ try {
   const kickFor = big.locator('#players .kick').first();
   const kickId = await kickFor.evaluate((e) => e.closest('.player').dataset.id);
   await kickFor.focus();
-  const now = bigBots[0].states.at(-1);
+  const now = await liveCard(bigBots[0]);
   bigBots[0].ws.send(
     JSON.stringify({
       type: 'tap',
@@ -1602,9 +1766,7 @@ try {
   // アイコンのフォントがなくても、お手つき・切断の印は短い文字で、得点に重ならない
   // 退出させた人には状態が届かなくなるので、最新の人数（11人）を受け取っている人だけを使う
   const alive = bigBots.filter((b) => b.states.at(-1)?.players.length === 11);
-  let missed;
-  for (let i = 0; i < 200 && !(missed = alive[1].states.at(-1)).prompt; i++)
-    await big.waitForTimeout(50);
+  const missed = await liveCard(alive[1]);
   alive[1].ws.send(
     JSON.stringify({
       type: 'tap',
@@ -2102,6 +2264,62 @@ try {
   await shortGuest.close();
   await shortHost.close();
   checks++;
+  // ブラウザ由来の英語の例外が画面に出ない：マイク拒否・再生失敗・コピー失敗・想定外の例外
+  const errs = await page();
+  await errs.addInitScript(() => {
+    const denied = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: denied },
+      configurable: true,
+    });
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: denied },
+      configurable: true,
+    });
+  });
+  await errs.goto(base);
+  await errs.locator('#login').click();
+  await errs.getByText('テスト利用者', { exact: true }).waitFor();
+  const noticeText = () => errs.locator('#notice-text');
+  await errs.getByText('この札の音声を設定する').click();
+  await errs.locator('#record').click();
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'マイクを使えません。ブラウザのマイクの許可と接続を確認してください' })
+    .waitFor();
+  assert.ok(!(await noticeText().innerText()).includes('Permission'));
+  await errs.locator('#audio-file').setInputFiles({
+    name: 'broken.mp3',
+    mimeType: 'audio/mpeg',
+    buffer: Buffer.concat([Buffer.from('ID3'), Buffer.alloc(200, 7)]),
+  });
+  await errs.locator('#audio-state').filter({ hasNotText: '個別音声なし' }).waitFor();
+  await errs.locator('#audio-preview').click();
+  await errs.locator('#notice-text').filter({ hasText: '音声を再生できませんでした' }).waitFor();
+  assert.ok(!/[A-Za-z]{4}/.test(await noticeText().innerText()));
+  await errs.evaluate(() => document.getElementById('copy-invite').click());
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'コピーできませんでした。URLを選択してコピーしてください' })
+    .waitFor();
+  await errs.evaluate(() => {
+    Object.defineProperty(window.Clerk, 'session', {
+      get: () => ({
+        getToken: async () => {
+          throw new DOMException('The operation was aborted.', 'AbortError');
+        },
+      }),
+      configurable: true,
+    });
+  });
+  await errs.locator('#save-cloud').click();
+  await errs
+    .locator('#notice-text')
+    .filter({ hasText: 'エラーが発生しました。もう一度お試しください' })
+    .waitFor();
+  assert.ok(!(await noticeText().innerText()).includes('aborted'));
+  await errs.context().close();
+  checks++;
   await host.setViewportSize({ width: 390, height: 844 });
   await mkdir('.cache/evidence', { recursive: true });
   await host.screenshot({ path: '.cache/evidence/mobile.png', fullPage: true });
@@ -2111,7 +2329,7 @@ try {
   checks++;
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, short stream leaderboard and URL expiry, guest capture, paper print sheet and reader mode, responsive layout`,
+    `PASS ${checks} browser groups: account-private drafts, cloud restore, revision conflict, two-browser game, stream-mode animations, big-deck stream layout, host notice and phone landscape, short stream leaderboard and URL expiry, guest capture, paper print sheet and reader mode, responsive layout, Japanese-only error messages`,
   );
 } finally {
   await browser?.close();

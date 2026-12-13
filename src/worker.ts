@@ -3,6 +3,8 @@ import { user, sameOrigin, clerkDomain } from './auth';
 import { decks } from './decks';
 import {
   body,
+  DECK_BODY_MAX,
+  DECK_TOO_LARGE,
   cards,
   checkMedia,
   rules,
@@ -116,7 +118,7 @@ export default {
       if (p === '/api/rooms' && req.method === 'POST') {
         const owner = (await user(req, env))!;
         await rateLimit(env, 'rooms', owner);
-        const b = await body(req);
+        const b = await body(req, DECK_BODY_MAX, DECK_TOO_LARGE);
         const list = cards(b.cards, 2),
           r = rules(b.rules);
         assert(r.mode !== 'target' || r.target <= list.length, '目標枚数が札の枚数を超えています');

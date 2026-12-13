@@ -1,6 +1,6 @@
 import { HttpError, type Env } from './types';
 
-/** Sliding-window limits, stored as hashed keys in set_request_hits (cleaned daily by cron). */
+/** Sliding-window limits, stored as hashed keys in set_request_hits (cleaned hourly by cron). */
 export const LIMITS = {
   rooms: { max: 20, windowMs: 10 * 60_000, message: '対戦の作成が多すぎます' },
   // A full 46-card deck with audio is 92 uploads, plus media from a backup import.

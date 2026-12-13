@@ -1,5 +1,15 @@
 import { DurableObject } from 'cloudflare:workers';
-import { assert, body, HttpError, json, type Card, type Env, type Rules } from './types';
+import {
+  assert,
+  body,
+  DECK_BODY_MAX,
+  DECK_TOO_LARGE,
+  HttpError,
+  json,
+  type Card,
+  type Env,
+  type Rules,
+} from './types';
 interface Player {
   id: string;
   name: string;
@@ -509,7 +519,7 @@ export class KarutaRoom extends DurableObject<Env> {
         const path = new URL(req.url).pathname;
         if (path === '/init') {
           assert(!(await this.load()), '作成済みです', 409);
-          const b = await body(req);
+          const b = await body(req, DECK_BODY_MAX, DECK_TOO_LARGE);
           const shuffled = [...b.cards] as Card[];
           for (let i = shuffled.length - 1; i > 0; i--) {
             const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);

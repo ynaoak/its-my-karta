@@ -256,6 +256,59 @@ try {
     403,
   );
   ok();
+  // A maximal valid deck (every field at its limit, control characters escaped to 6 bytes each)
+  // is far over the old 100 KB default but must still be accepted by /api/decks and /api/rooms.
+  {
+    const kana = [
+      ...'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん',
+    ];
+    assert.equal(kana.length, 46);
+    const maximal = kana.map((k) => ({
+      kana: k,
+      text: '\u0001'.repeat(199) + 'あ',
+      image,
+      audio,
+      audioText: '\u0001'.repeat(200),
+      credit: '\u0001'.repeat(500),
+    }));
+    const size = Buffer.byteLength(JSON.stringify({ title: 'あ'.repeat(80), cards: maximal }));
+    assert.ok(size > 200_000 && size < 300_000, `maximal body ${size} bytes`);
+    const saved = await json('/api/decks', {
+      method: 'POST',
+      user: 'user_other',
+      data: { title: 'あ'.repeat(80), cards: maximal },
+    });
+    assert.equal(saved.cards.length, 46);
+    const loaded = await json('/api/decks/' + saved.id, { user: 'user_other' });
+    assert.equal(loaded.cards[0].credit.length, 500);
+    const updated = await json('/api/decks/' + saved.id, {
+      method: 'PUT',
+      user: 'user_other',
+      data: { title: 'あ', cards: maximal, revision: 1 },
+    });
+    assert.equal(updated.revision, 2);
+    const rm = await json('/api/rooms', {
+      method: 'POST',
+      user: 'user_other',
+      data: {
+        cards: maximal,
+        rules: { mode: 'all', memorizeSeconds: 0, durationSeconds: 10, target: 1 },
+        ttl: 60,
+      },
+    });
+    assert.ok(rm.id);
+    await db.prepare("DELETE FROM decks WHERE owner_user_id = 'user_other'").run();
+    for (const path of ['/api/decks', '/api/rooms']) {
+      const huge = await api(path, {
+        method: 'POST',
+        user: 'user_other',
+        data: { title: 'x', cards: [], pad: 'x'.repeat(400_000) },
+      });
+      assert.equal(huge.status, 413, path);
+      assert.equal((await huge.json()).error, 'かるたのデータが大きすぎます');
+    }
+  }
+  ok();
   const ns = await mf.getDurableObjectNamespace('ROOMS');
   async function inspect(id) {
     return (await ns.get(ns.idFromString(id)).fetch('https://room/__inspect')).json();

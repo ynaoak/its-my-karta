@@ -1,5 +1,14 @@
 import { rateLimit } from './rateLimit';
-import { assert, body, cards, checkMedia, json, type Env } from './types';
+import {
+  assert,
+  body,
+  cards,
+  DECK_BODY_MAX,
+  DECK_TOO_LARGE,
+  checkMedia,
+  json,
+  type Env,
+} from './types';
 /** Saved decks per account; deleting old ones frees room. */
 export const MAX_DECKS = 200;
 export async function decks(req: Request, env: Env, owner: string, path: string) {
@@ -33,7 +42,7 @@ export async function decks(req: Request, env: Env, owner: string, path: string)
     });
   }
   if (!id && req.method === 'POST') {
-    const b = await body(req),
+    const b = await body(req, DECK_BODY_MAX, DECK_TOO_LARGE),
       list = cards(b.cards);
     assert(
       typeof b.title === 'string' && b.title.trim().length >= 1 && b.title.trim().length <= 80,
@@ -78,7 +87,7 @@ export async function decks(req: Request, env: Env, owner: string, path: string)
       cards: JSON.parse(row.cards_json),
     });
   if (req.method === 'PUT') {
-    const b = await body(req),
+    const b = await body(req, DECK_BODY_MAX, DECK_TOO_LARGE),
       list = cards(b.cards);
     assert(
       typeof b.title === 'string' && b.title.trim().length >= 1 && b.title.trim().length <= 80,
