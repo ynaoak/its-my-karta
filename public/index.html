@@ -106,7 +106,7 @@
         />わたしのかるた<small>配信かるた制作室</small></a
       >
       <div class="header-end">
-        <a class="header-link" href="/set/">紙のセット（事前登録）</a>
+        <a class="header-link" href="/set/">紙セットの事前登録</a>
         <div id="auth">
           <span id="auth-status"></span><button id="login" hidden>ログイン</button
           ><button id="logout" hidden class="quiet">ログアウト</button>
@@ -116,39 +116,38 @@
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="hero-kicker">VTuberの参加型配信に。</p>
-          <h1 id="hero-title">配信の名言を<br />かるたに。</h1>
+          <p class="hero-kicker">VTuberの参加型配信に！</p>
+          <h1 id="hero-title">配信の名言を<br /><span>かるた</span>に！</h1>
           <p class="hero-description">
-            いつもの挨拶、忘れられないひと言。<br />画像と自分の声を添えて、リスナーと遊ぶ札をつくれます。
+            いつもの挨拶も、忘れられないひと言も。<br />画像と声で札をつくって、リスナーと遊ぼう！
           </p>
           <div class="hero-actions">
-            <button id="hero-create" class="primary">かるたを編集する</button>
-            <button id="hero-join" class="quiet">招待された方はこちら</button>
+            <button id="hero-create" class="primary">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 21l1-6L17 2l5 5L9 20zM14 5l5 5M4 15l5 5" /></svg
+              >かるたをつくる
+            </button>
+            <button id="hero-join" class="quiet">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M2 12h13m-5-5 5 5-5 5M13 3h8v18h-8" /></svg
+              >招待された方へ
+            </button>
           </div>
-          <ul class="hero-features">
-            <li>参加者はログイン不要</li>
-            <li>1対戦12人まで</li>
-            <li>最大46枚</li>
-            <li>家族や教室のかるたにも</li>
-            <li><a href="#paper">印刷して紙でも遊べる</a></li>
-          </ul>
         </div>
-        <figure class="hero-art">
-          <figcaption><span>札の見本</span><span>「こ」の札</span></figcaption>
-          <div class="specimen-pair">
-            <div class="picture-fuda" aria-label="取り札の見本。こ、という文字と挨拶の絵。">
-              <span class="fuda-kana">こ</span>
-              <div class="speech-print" aria-hidden="true">
-                <span>こん<br />〇〇！</span>
-              </div>
-              <span class="fuda-caption">取り札：好きな画像で</span>
-            </div>
-            <div class="reading-fuda">
-              <p>こん〇〇！<br />いつもの声で<br />配信開始。</p>
-              <span class="fuda-caption">読み札：自分の声も録音できます</span>
-            </div>
-          </div>
-        </figure>
+        <img
+          class="hero-art"
+          src="/karuta-cat.svg"
+          width="600"
+          height="490"
+          alt="ヘッドセットをつけてウインクする三毛猫の「こ」の札"
+        />
+        <ul class="hero-features">
+          <li>参加者はログイン不要</li>
+          <li>最大12人で対戦</li>
+          <li>最大46枚</li>
+          <li>家族や教室のかるたにも</li>
+          <li><a href="#paper">印刷して紙でも遊べる</a></li>
+        </ul>
       </section>
       <nav class="tabs" role="tablist" aria-label="画面切り替え">
         <button

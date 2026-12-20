@@ -50,7 +50,12 @@
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 40px;
   align-items: center;
-  padding: 24px 0 40px;
+  padding: 32px 4% 40px;
+  border: 3px solid var(--ink);
+  background:
+    radial-gradient(#fff6 1.4px, transparent 1.6px) 0 0 / 16px 16px,
+    var(--yellow);
+  border-radius: 22px;
 }
 .set-page .set-hero h1 {
   margin: 0 0 18px;
@@ -61,7 +66,7 @@
   margin: 0 0 14px;
   font-size: 14px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--ink);
 }
 .set-page .set-lead {
   max-width: 34em;
@@ -80,15 +85,16 @@
   min-height: 48px;
   padding: 11px 23px;
   border: 2px solid var(--ink);
-  border-radius: 3px;
-  background: var(--yellow);
+  border-radius: 40px;
+  box-shadow: 3px 4px var(--ink);
+  background: #ff5367;
   color: var(--ink);
   font-size: 16px;
   font-weight: 800;
   text-decoration: none;
 }
 .set-button:hover {
-  background: #f2cf28;
+  background: #ff879e;
 }
 .set-text-link {
   display: inline-flex;
@@ -108,12 +114,15 @@
 .set-yomi,
 .set-tori {
   position: absolute;
-  border: 1.5px solid var(--ink);
+  border: 3px solid var(--ink);
   background: var(--paper);
+  border-radius: 14px;
+  box-shadow: 3px 4px var(--ink);
 }
 .set-yomi {
-  left: 0;
-  top: 0;
+  left: 3%;
+  top: 1%;
+  transform: rotate(-7deg);
   width: 60%;
   height: 80%;
   padding: 16px;
@@ -144,11 +153,15 @@
     var(--paper);
 }
 .set-tori {
-  right: 0;
-  bottom: 0;
-  width: 42%;
-  height: 55%;
-  background: var(--yellow);
+  right: 3%;
+  bottom: 2%;
+  transform: rotate(9deg);
+  width: 39%;
+  height: 72%;
+  background: #52dfd2;
+  box-shadow:
+    inset 0 0 0 6px white,
+    3px 4px var(--ink);
 }
 .set-tori-kana {
   position: absolute;
@@ -167,15 +180,10 @@
 }
 .set-tori-print {
   position: absolute;
-  inset: 52px 14px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--ink);
-  color: var(--yellow);
-  border-radius: 40% 40% 40% 0;
-  font-size: 34px;
-  font-weight: 900;
+  width: 80%;
+  height: 66%;
+  bottom: 6%;
+  left: 10%;
 }
 .set-defs {
   margin: 0;
@@ -404,19 +412,27 @@
   .set-hero {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
-    padding-top: 8px;
+    padding-top: 22px;
   }
   .set-hero-art {
     /* 見出しと登録ボタンを先に見せ、飾りの札はその下に置く（和文フォントはdisplay=optionalなので位置はずれない） */
     height: 200px;
-    justify-self: start;
+    justify-self: center;
   }
-  .set-tori {
-    height: 52%;
+  .set-tori-kana {
+    width: 26px;
+    height: 26px;
+    font-size: 16px;
   }
-  .set-tori-print {
-    inset: 48px 12px 12px;
-    font-size: 30px;
+  .set-yomi {
+    padding: 10px;
+  }
+  .set-page .set-yomi p {
+    font-size: 16px;
+  }
+  .set-qr {
+    transform: scale(0.72);
+    transform-origin: bottom left;
   }
   .set-table-wrap {
     border: 0;
