@@ -23,3 +23,7 @@
 
 /site.webmanifest
   Cache-Control: public, max-age=86400
+
+/chibi-worker.js
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'

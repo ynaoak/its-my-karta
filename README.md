@@ -12,7 +12,7 @@
 - 全札終了、制限時間、目標枚数先取の3ルール
 - 配信画面モード：対戦画面の「配信画面にする」（または招待URLに `&view=stream`、例 `/?room=…&view=stream`）で、パソコン幅（900px以上）の全画面・16:9キャプチャ向け表示に切り替え。読み札のめくり演出、札をとった人の色と番号つき表示、順位表、結果発表。Escで戻り、設定は端末に保存
 - 開始前は招待URLの期限（最大24時間）で、開始後は部屋の期限で終了。期限は札を読む・とるたび、止まっていた読み上げが再開したときに「今から10分後」まで延び、覚える時間の終わりから2時間30分が上限。終了後は招待URLが無効になり、結果（名前と枚数）だけを10分間残し、その後Durable Objectの保存データとalarmを削除。URL再利用不可
-- 録音・アップロード音声をR2に保存して再生。音声クレジット表示、端末音声の種類・速度選択
+- 録音・アップロード音声をR2に保存して再生。音声クレジット表示、chibi-tts・端末音声の種類と速度の選択
 - オプションのVOICEVOXエンジンで自動生成。指定クレジット付き37キャラクターを許可リスト化
 - 日本語WASM音声生成：piper-plus + ONNX Runtime Web、Worker上でローカル推論、R2に保存
 - 紙で遊ぶ：取り札・読み札をA4に並べる印刷シート、スマホ1台が札をランダムに読み上げる読み上げ係モード
@@ -70,12 +70,18 @@ npm run deploy
 
 ## 音声
 
-1. 札に録音・アップロード・生成した音声があれば優先再生。文章変更で`audioText`と一致しなくなると端末音声へフォールバック。
-2. 個別音声がなければブラウザのWeb Speech API。日本語音声の種類はOSとブラウザ依存。再生には「音声を有効にする」を押します。
+1. 対戦では「音声を有効にする」を押します。対戦と紙の読み上げ係のどちらも、札に録音・アップロード・生成した音声があれば優先します。
+2. 個別音声がないとき、文章が録音時の `audioText` と異なるとき、再生に失敗したときは、既定で chibi-tts（mio）が読みます。読み上げ設定で yamato や端末音声、速度も選べます。合成できない場合は端末の Web Speech API に切り替えます。
 3. VOICEVOXは管理者のHTTPSエンジンがある場合だけ使用。`VOICEVOX_ENGINE_URL`、必要なら`VOICEVOX_API_KEY`をWorker secretsに設定。WorkersでネイティブVOICEVOX実行はできません。エンジンは認証ゲートウェイで保護してください。
-4. WASMは外部TTS APIを使わずブラウザ内で合成します。**VOICEVOX公式モデルを移植したものではありません。** 公開の日本語ONNXモデルとライセンス確認が必要です。[WASMモデル調査](docs/WASM-TTS.md)に配置方法・制約があります。未承認モデルを自動ダウンロード・有効化しません。
+4. 札に音声を保存するオプションの Piper WASM は外部TTS APIを使わずブラウザ内で合成します。**VOICEVOX公式モデルを移植したものではありません。** 公開の日本語ONNXモデルとライセンス確認が必要です。[WASMモデル調査](docs/WASM-TTS.md)に配置方法・制約があります。未承認モデルを自動ダウンロード・有効化しません。
 
 [44キャラクターの調査一覧](docs/VOICEVOX-LICENSES.md)と[公式規約スナップショット](docs/voicevox-audit.json)。選択肢は公式同梱要約上、指定クレジット付きで商用利用できる37キャラクターです。リンク先の詳細規約・更新・サービス提供形態の確認は別途必要です。クレジットは音声に紐付けてクラウド保存・対戦画面に表示します。
+
+### chibi-tts の配信
+
+[公式記事](https://nyosegawa.com/posts/chibi-tts-and-chibi-yomi/)で紹介された [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime) を使います。HTTPS または localhost で動作し、必要になったときだけ同じサイトからモデルを読み込みます（初回約10MB）。Web Worker 内で合成し、生成音声は札に保存しません。ブラウザが対応する場合はモデルを Cache Storage に保存します。
+
+`public/chibi-models/` に [chibi-tts](https://huggingface.co/simulacra-inc/chibi-tts/tree/f1d97065f3bd87586e2af41aef24e9acc8569c95) と [chibi-yomi](https://huggingface.co/simulacra-inc/chibi-yomi/tree/d76d99c3c193db5bdd3086cb1723e80fb70749fd) の int4 モデルと英単語辞書を同梱しています。ランタイムとモデル、辞書はいずれも [Apache-2.0](public/chibi-models/LICENSE.txt) です。ランタイム更新時は同梱ファイルをパッケージの `js/catalog.mjs` のハッシュと照合してください。`npm run build` でランタイムを配置し、`npm run test:chibi` で実際の合成を確認できます。
 
 ## 検証
 

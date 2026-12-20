@@ -47,6 +47,30 @@ await build({
   target: 'es2022',
   minify: true,
 });
+// Keep import.meta.url relative to the runtime's WASM files, including both SIMD variants.
+const chibi = 'node_modules/chibi-runtime';
+const dest = 'public/vendor/chibi';
+await mkdir(dest + '/js', { recursive: true });
+for (const file of [
+  'tts.mjs',
+  'yomi.mjs',
+  'load.mjs',
+  'fetch.mjs',
+  'catalog.mjs',
+  'layer1.mjs',
+  'frontend.js',
+])
+  await copyFile(chibi + '/js/' + file, dest + '/js/' + file);
+for (const model of ['tts', 'yomi']) {
+  for (const variant of ['simd', 'relaxed']) {
+    const dir = '/dist/' + model + '/web/' + variant;
+    await mkdir(dest + dir, { recursive: true });
+    for (const ext of ['.js', '_bg.wasm']) {
+      const path = dir + '/chibi_' + model + ext;
+      await copyFile(chibi + path, dest + path);
+    }
+  }
+}
 console.log(
-  'Worker bundled. Large WASM runtime files are in .cache/tts/runtime; install into R2 using scripts/install-tts.mjs.',
+  'chibi-tts is ready in public/. Install the optional Piper runtime from .cache/tts/runtime into R2 using scripts/install-tts.mjs.',
 );
