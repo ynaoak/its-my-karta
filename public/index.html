@@ -106,7 +106,7 @@
         />わたしのかるた<small>配信かるた制作室</small></a
       >
       <div class="header-end">
-        <a class="header-link" href="/set/">紙のセット（事前登録）</a>
+        <a class="header-link" href="/set/">紙セットの事前登録</a>
         <div id="auth">
           <span id="auth-status"></span><button id="login" hidden>ログイン</button
           ><button id="logout" hidden class="quiet">ログアウト</button>
@@ -116,39 +116,38 @@
     <main id="main" tabindex="-1">
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <p class="hero-kicker">VTuberの参加型配信に。</p>
-          <h1 id="hero-title">配信の名言を<br />かるたに。</h1>
+          <p class="hero-kicker">VTuberの参加型配信に！</p>
+          <h1 id="hero-title">配信の名言を<br /><span>かるた</span>に！</h1>
           <p class="hero-description">
-            いつもの挨拶、忘れられないひと言。<br />画像と自分の声を添えて、リスナーと遊ぶ札をつくれます。
+            いつもの挨拶も、忘れられないひと言も。<br />画像と声で札をつくって、リスナーと遊ぼう！
           </p>
           <div class="hero-actions">
-            <button id="hero-create" class="primary">かるたを編集する</button>
-            <button id="hero-join" class="quiet">招待された方はこちら</button>
+            <button id="hero-create" class="primary">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 21l1-6L17 2l5 5L9 20zM14 5l5 5M4 15l5 5" /></svg
+              >かるたをつくる
+            </button>
+            <button id="hero-join" class="quiet">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M2 12h13m-5-5 5 5-5 5M13 3h8v18h-8" /></svg
+              >招待された方へ
+            </button>
           </div>
-          <ul class="hero-features">
-            <li>参加者はログイン不要</li>
-            <li>1対戦12人まで</li>
-            <li>最大46枚</li>
-            <li>家族や教室のかるたにも</li>
-            <li><a href="#paper">印刷して紙でも遊べる</a></li>
-          </ul>
         </div>
-        <figure class="hero-art">
-          <figcaption><span>札の見本</span><span>「こ」の札</span></figcaption>
-          <div class="specimen-pair">
-            <div class="picture-fuda" aria-label="取り札の見本。こ、という文字と挨拶の絵。">
-              <span class="fuda-kana">こ</span>
-              <div class="speech-print" aria-hidden="true">
-                <span>こん<br />〇〇！</span>
-              </div>
-              <span class="fuda-caption">取り札：好きな画像で</span>
-            </div>
-            <div class="reading-fuda">
-              <p>こん〇〇！<br />いつもの声で<br />配信開始。</p>
-              <span class="fuda-caption">読み札：自分の声も録音できます</span>
-            </div>
-          </div>
-        </figure>
+        <img
+          class="hero-art"
+          src="/karuta-cat.svg"
+          width="600"
+          height="490"
+          alt="ヘッドセットをつけてウインクする三毛猫の「こ」の札"
+        />
+        <ul class="hero-features">
+          <li>参加者はログイン不要</li>
+          <li>最大12人で対戦</li>
+          <li>最大46枚</li>
+          <li>家族や教室のかるたにも</li>
+          <li><a href="#paper">印刷して紙でも遊べる</a></li>
+        </ul>
       </section>
       <nav class="tabs" role="tablist" aria-label="画面切り替え">
         <button
@@ -384,7 +383,8 @@
         <section id="table-play" class="panel" aria-labelledby="table-play-title">
           <h2 id="table-play-title" tabindex="-1">紙の札で遊ぶ（読み上げ係モード）</h2>
           <p class="muted">
-            印刷した札を机に並べて、このスマホを読み上げ係にします。録音した声がある札はその声で、ない札は端末の音声で読みます。
+            印刷した札を机に並べて、このスマホを読み上げ係にします。札に音声があればその声で、なければ
+            chibi-tts で読みます（初回約10MB）。
           </p>
           <div class="inline">
             <button id="table-resume" class="primary" hidden>続きから読む</button
@@ -413,10 +413,13 @@
             </div>
             <details class="table-settings">
               <summary>読み上げの設定</summary>
+              <p class="muted">
+                音声のない札に使います。chibi-tts は初回約10MB。使えない場合は端末の音声で読みます。
+              </p>
               <div class="inline">
                 <label class="small-label"
                   >読み上げ<select id="table-voice">
-                    <option value="">端末の標準音声</option>
+                    <option value="chibi:mio">chibi-tts（mio）</option>
                   </select></label
                 ><label class="small-label"
                   >速さ<select id="table-rate">
@@ -458,10 +461,13 @@
             ><button id="enable-sound" class="quiet">音声を有効にする</button>
             <details id="game-settings" class="game-settings">
               <summary>読み上げの設定</summary>
+              <p class="muted">
+                音声のない札に使います。chibi-tts は初回約10MB。使えない場合は端末の音声で読みます。
+              </p>
               <div class="inline">
                 <label class="small-label"
                   >読み上げ<select id="speech-voice">
-                    <option value="">端末の標準音声</option>
+                    <option value="chibi:mio">chibi-tts（mio）</option>
                   </select></label
                 ><label class="small-label"
                   >速さ<select id="speech-rate">
@@ -544,7 +550,9 @@
         <p class="eyebrow">紙のかるたにする</p>
         <h2 id="paper-title">つくった札を印刷して<br />机を囲んで遊ぶ</h2>
         <p>
-          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台を読み上げ係にする「読み上げ係モード」で、録音した声で札を読み上げます。声がない札は端末の音声が代わりに読むので、全部の札を録音する必要はありません。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
+          札づくり画面の「印刷シートを開く」から、取り札と読み札をA4に並べて印刷できます。遊ぶときは、スマホ1台を読み上げ係にする「読み上げ係モード」で、録音した声で札を読み上げます。声がない札は
+          chibi-tts
+          が代わりに読むので、全部の札を録音する必要はありません。印刷・裁断済みの札と箱をお届けする音声つき物理かるたセットも準備中です。
         </p>
         <p>家族や教室、イベント用のかるたも同じ手順でつくれます。</p>
         <p class="paper-links">
@@ -587,7 +595,9 @@
         <details>
           <summary>オリジナルの音声を読み札に使えますか？</summary>
           <p>
-            音声ファイルをアップロードするか、マイクで録音して各札に紐づけられます。個別の音声がない札は端末の自動読み上げを使います。対戦画面で「音声を有効にする」を押してください。
+            音声ファイルをアップロードするか、マイクで録音して各札に紐づけられます。音声がない札は
+            chibi-tts
+            がブラウザ内で読み上げます（初回約10MB）。読み上げの設定で声や速さを変えられます。対戦画面で「音声を有効にする」を押してください。
           </p>
         </details>
         <details>

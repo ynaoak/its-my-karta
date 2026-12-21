@@ -713,6 +713,11 @@ try {
   await paper.goto(base + '/#table-play');
   await paper.reload();
   await paper.locator('#table-play').waitFor({ state: 'visible' });
+  // Exercise the explicit system-voice setting; chibi-tts has a real WASM test.
+  await paper.locator('#table-voice').evaluate((select) => {
+    select.value = '';
+    select.dispatchEvent(new Event('change'));
+  });
   await paper.locator('#table-start').click();
   await paper.locator('#table-progress').filter({ hasText: '1 / 5 枚目' }).waitFor();
   assert.equal(await paper.evaluate(() => document.activeElement?.id), 'table-next');

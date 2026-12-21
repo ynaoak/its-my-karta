@@ -1,3 +1,4 @@
+import { playChibi, stopChibi, unlockChibi } from './chibi.js';
 import { loadClerk } from './clerk-auth.js';
 import { generateLocal, cancelLocal } from './local-tts.js';
 const $ = (id) => document.getElementById(id),
@@ -20,7 +21,7 @@ let socket = null,
   lastRound = -1,
   sound = false,
   playback = null,
-  playbackUrl = null,
+  soundVersion = 0,
   clockSkew = 0,
   libraryCursor = null,
   voices = [];
@@ -1155,19 +1156,20 @@ $('copy-invite').onclick = () =>
     .then(() => notice('招待URLをコピーしました'))
     .catch(() => error(new Error('コピーできませんでした。URLを選択してコピーしてください')));
 function stopSound() {
-  speechSynthesis.cancel();
+  soundVersion++;
+  stopChibi();
+  window.speechSynthesis?.cancel();
   if (playback) {
     playback.pause();
     playback.src = '';
     playback = null;
   }
-  if (playbackUrl) {
-    URL.revokeObjectURL(playbackUrl);
-    playbackUrl = null;
-  }
 }
-async function speak({ text, audio, audioText }, current = () => true) {
+// Invalidate even when replaying the same card or toggling mute during synthesis.
+async function speak({ text, audio, audioText }, stillCurrent = () => true) {
   stopSound();
+  const version = soundVersion;
+  const current = () => version === soundVersion && stillCurrent();
   if (audio && (!audioText || audioText === text)) {
     playback = new Audio(audio);
     try {
@@ -1175,15 +1177,28 @@ async function speak({ text, audio, audioText }, current = () => true) {
       return;
     } catch {
       if (!current()) return;
-      notice('音声再生ができませんでした。端末の読み上げを使います');
+      notice('音声を再生できなかったので、自動で読み上げます');
     }
   }
   if (!current()) return;
+  const selected = $('speech-voice').value;
+  const rate = Number($('speech-rate').value);
+  if (selected.startsWith('chibi:')) {
+    try {
+      await playChibi(text, selected.slice(6), rate, current);
+      return;
+    } catch {
+      if (!current()) return;
+      stopChibi();
+      notice('chibi-tts を使えなかったので、端末の音声で読み上げます');
+    }
+  }
+  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance)
+    return notice('読み上げを利用できません。札のことばを画面で確認してください');
   const speech = new SpeechSynthesisUtterance(text);
   speech.lang = 'ja-JP';
-  speech.rate = Number($('speech-rate').value);
-  speech.voice =
-    speechSynthesis.getVoices().find((v) => v.voiceURI === $('speech-voice').value) || null;
+  speech.rate = rate;
+  speech.voice = speechSynthesis.getVoices().find((v) => v.voiceURI === selected) || null;
   speechSynthesis.speak(speech);
 }
 async function readPrompt() {
@@ -1195,18 +1210,25 @@ async function readPrompt() {
 $('enable-sound').onclick = () => {
   sound = !sound;
   $('enable-sound').textContent = sound ? '音声をミュート' : '音声を有効にする';
-  if (sound) readPrompt();
-  else stopSound();
+  if (!sound) return stopSound();
+  // A round can start well after the enabling tap on mobile.
+  if ($('speech-voice').value.startsWith('chibi:')) unlockChibi().catch(() => {});
+  readPrompt();
 };
 $('replay').onclick = readPrompt;
 function speechVoices() {
   for (const id of ['speech-voice', 'table-voice']) {
     const select = $(id),
       selected = select.value;
-    select.replaceChildren(new Option('端末の標準音声', ''));
-    for (const v of speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang)))
+    select.replaceChildren(
+      new Option('chibi-tts（mio）', 'chibi:mio'),
+      new Option('chibi-tts（yamato）', 'chibi:yamato'),
+      new Option('端末の標準音声', ''),
+    );
+    for (const v of (window.speechSynthesis?.getVoices() ?? []).filter((v) => /^ja/i.test(v.lang)))
       select.add(new Option(v.name, v.voiceURI));
     select.value = selected;
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
   }
 }
 for (const [a, b] of [
@@ -1216,7 +1238,7 @@ for (const [a, b] of [
   $(a).onchange = () => ($(b).value = $(a).value);
   $(b).onchange = () => ($(a).value = $(b).value);
 }
-speechSynthesis.onvoiceschanged = speechVoices;
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = speechVoices;
 speechVoices();
 const printable = () =>
   draft.cards
